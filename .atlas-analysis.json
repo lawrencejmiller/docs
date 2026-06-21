@@ -1,0 +1,77 @@
+{
+  "projectType": "sdk-library",
+  "projectName": "Nested Accessible List",
+  "projectDescription": "A Jetpack Compose reference implementation for building fully accessible three-level nested interactive lists with correct TalkBack semantics.",
+  "theme": "palm",
+  "primaryColor": "#3DDC84",
+  "lightColor": "#E8F5E9",
+  "darkColor": "#1B5E20",
+  "navigation": {
+    "groups": [
+      {
+        "group": "Overview",
+        "pages": [
+          "introduction",
+          "quickstart"
+        ]
+      },
+      {
+        "group": "Core Concepts",
+        "pages": [
+          "concepts/tree-model",
+          "concepts/accessibility-semantics",
+          "concepts/talkback-announcements"
+        ]
+      },
+      {
+        "group": "Components",
+        "pages": [
+          "components/nested-accessible-list",
+          "components/lazy-nested-accessible-list",
+          "components/tree-node"
+        ]
+      },
+      {
+        "group": "Guides",
+        "pages": [
+          "guides/integrating",
+          "guides/customizing",
+          "guides/keyboard-navigation"
+        ]
+      },
+      {
+        "group": "Reference",
+        "pages": [
+          "reference/accessibility-apis",
+          "reference/troubleshooting"
+        ]
+      }
+    ]
+  },
+  "keyFeatures": [
+    "Three-level expandable nested list with full TalkBack screen-reader support",
+    "Two rendering variants: Column (eager) and LazyColumn (virtualized, scales to large data sets)",
+    "CollectionInfo and CollectionItemInfo semantics for positional announcements ('1 of N')",
+    "expand() / collapse() custom accessibility actions that carry both action name and state",
+    "Role.Button on branch rows and Role.Checkbox on leaf rows",
+    "mergeDescendants = true to collapse icon + label into a single focus stop",
+    "heading() semantic for top-level list title — enables TalkBack heading navigation",
+    "Stable key-based LazyColumn item identity to preserve TalkBack focus across scroll recycling",
+    "D-pad / keyboard navigation via clickable and toggleable modifiers",
+    "No third-party accessibility libraries — pure first-party Jetpack Compose APIs"
+  ],
+  "publicApiSurface": [
+    "NestedAccessibleListScreen() — Column-based three-level list composable",
+    "LazyNestedAccessibleListScreen(totalCount) — LazyColumn-based three-level list composable",
+    "TreeNode(id, label, children) — recursive data model for list nodes",
+    "semantics { heading() } — marks the list title as a TalkBack heading",
+    "semantics { collectionInfo = CollectionInfo(rowCount, columnCount) } — declares list size to assistive technology",
+    "semantics { collectionItemInfo = CollectionItemInfo(rowIndex, rowSpan, columnIndex, columnSpan) } — declares row position",
+    "semantics { expand { ... } } / semantics { collapse { ... } } — custom a11y actions for branch rows",
+    "toggleable(value, role = Role.Checkbox, onValueChange) — leaf row checkbox semantics",
+    "clickable(role = Role.Button) — branch row activation semantics",
+    "mergeDescendants = true — single focus stop per row",
+    "DemoSwitcher — segmented button UI for switching between Column and LazyColumn demos",
+    "parseOutline(text) — utility that parses an indented outline string into a TreeNode forest"
+  ]
+}

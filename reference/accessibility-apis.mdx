@@ -1,0 +1,352 @@
+---
+title: "Accessibility API Reference for Compose Nested Lists"
+sidebarTitle: "Accessibility APIs"
+description: "Complete reference for every Jetpack Compose accessibility API used in the Nested Accessible List: semantics, roles, collection info, and modifiers."
+---
+
+This page is a complete reference for every Compose accessibility API used in the Nested Accessible List. For conceptual explanations of why these APIs are combined the way they are, see Core Concepts > Accessibility Semantics.
+
+---
+
+## `semantics { heading() }`
+
+| | |
+|---|---|
+| **Import** | `androidx.compose.ui.semantics.heading` |
+| **Usage** | `Modifier.semantics { heading() }` |
+| **Applied to** | The top-level list title `Text` |
+
+Marks the node as a heading in the accessibility tree. TalkBack users can jump directly to headings using the "navigate by headings" gesture without swiping through every item. The list title (`"Product Categories"` in the Column variant, `"Departments"` in the LazyColumn variant) is the only heading in the tree — it describes the purpose of the whole list.
+
+```kotlin
+Text(
+    text = "Product Categories",
+    style = MaterialTheme.typography.titleLarge,
+    modifier = Modifier
+        .padding(bottom = 8.dp)
+        .semantics { heading() }
+)
+```
+
+---
+
+## `collectionInfo`
+
+| | |
+|---|---|
+| **Import** | `androidx.compose.ui.semantics.CollectionInfo` |
+| **Usage** | `Modifier.semantics { collectionInfo = CollectionInfo(rowCount, columnCount) }` |
+| **Applied to** | Every `Column` container that holds a list of nodes; the outer `LazyColumn` in the lazy variant |
+
+**Parameters**
+
+| Parameter | Type | Notes |
+|---|---|---|
+| `rowCount` | `Int` | Total number of rows in this collection. Pass the real count from your data. Pass `-1` only when the total is genuinely unknown (e.g., an open infinite-scroll cursor). |
+| `columnCount` | `Int` | Use `1` for all single-column lists. |
+
+When focus first crosses into a container marked with `CollectionInfo`, TalkBack announces the list and its size — for example, `"in list, 2 items"`. This is the **primary depth cue** in the nested-list pattern: each expanded subgroup is its own `Column` with its own `CollectionInfo`, so entering it fires a fresh announcement (`"in list, 3 items"`) that tells the user they have moved into a nested level.
+
+Compose adds `CollectionInfo` automatically to `LazyColumn` / `LazyRow`, but with `rowCount = -1` (unknown). You must set it explicitly with the real count so TalkBack can form `"1 of N"` announcements.
+
+```kotlin
+// Plain Column — set CollectionInfo manually
+Column(
+    modifier = Modifier.semantics {
+        collectionInfo = CollectionInfo(rowCount = tree.size, columnCount = 1)
+    }
+) { /* ... */ }
+
+// LazyColumn — override the automatic (unknown) CollectionInfo
+LazyColumn(
+    modifier = Modifier.semantics {
+        collectionInfo = CollectionInfo(rowCount = totalCount, columnCount = 1)
+    }
+) { /* ... */ }
+```
+
+---
+
+## `collectionItemInfo`
+
+| | |
+|---|---|
+| **Import** | `androidx.compose.ui.semantics.CollectionItemInfo` |
+| **Usage** | `Modifier.semantics(mergeDescendants = true) { collectionItemInfo = CollectionItemInfo(rowIndex, 1, 0, 1) }` |
+| **Applied to** | Every row (both branch and leaf nodes, at all levels) |
+
+**Parameters**
+
+| Parameter | Type | Notes |
+|---|---|---|
+| `rowIndex` | `Int` | 0-based position of this row within its parent collection. For server-paged data, use the **absolute** offset in the full dataset, not the index within the loaded page. |
+| `rowSpan` | `Int` | Always `1` for a standard single-row item. |
+| `columnIndex` | `Int` | Always `0` for single-column lists. |
+| `columnSpan` | `Int` | Always `1` for single-column lists. |
+
+Communicates each row's position within its collection. When paired with an enclosing `CollectionInfo` that carries a known `rowCount`, TalkBack announces the item's index — for example, `"1 of 2"`. Whether TalkBack voices the index on every item depends on the user's **Verbosity › List and grid info** setting and the TalkBack/OS version; you cannot guarantee it universally. You must still set `collectionItemInfo` because it builds the correct accessibility node tree for Switch Access, Braille displays, and automated accessibility scanners.
+
+```kotlin
+.semantics(mergeDescendants = true) {
+    collectionItemInfo = CollectionItemInfo(
+        rowIndex = indexInParent,
+        rowSpan = 1,
+        columnIndex = 0,
+        columnSpan = 1
+    )
+}
+```
+
+---
+
+## `expand()` / `collapse()`
+
+| | |
+|---|---|
+| **Import** | `androidx.compose.ui.semantics.expand`, `androidx.compose.ui.semantics.collapse` |
+| **Applied to** | Branch rows (Level 1 and Level 2) |
+
+These dedicated semantics actions map to `AccessibilityNodeInfo.ACTION_EXPAND` and `ACTION_COLLAPSE`. Registering one of them does two things simultaneously:
+
+1. **State**: TalkBack derives the expanded or collapsed state from whichever action is present and announces it automatically (`"expanded"` or `"collapsed"`). Do **not** also set `stateDescription` — that causes TalkBack to announce the state twice.
+2. **Action**: TalkBack exposes a precisely named `"Expand"` or `"Collapse"` entry in the actions menu (three-finger "more options" or swipe up-then-right), and to Switch Access, Braille displays, and accessibility automation tools.
+
+Register **only the action that matches the current state**. Never register both `expand {}` and `collapse {}` at the same time — the menu would offer a no-op action.
+
+Return `true` from the lambda to signal that the action was handled.
+
+```kotlin
+.semantics(mergeDescendants = true) {
+    if (isOpen) {
+        collapse { expanded[node.id] = false; true }
+    } else {
+        expand { expanded[node.id] = true; true }
+    }
+}
+```
+
+<Note>
+The branch row also uses `clickable()` without `onClickLabel`. A touch tap — and a TalkBack double-tap, which maps to `ACTION_CLICK` — still toggles the row. `onClickLabel` is deliberately omitted: the action is already named by `expand()`/`collapse()`, and labelling the click as well would make TalkBack speak the verb twice. The trade-off is that the primary double-tap hint is the generic `"Double tap to activate"` — the precise `"Expand"`/`"Collapse"` verb lives in the actions menu, not on the double-tap.
+</Note>
+
+---
+
+## `Modifier.clickable(role = Role.Button)`
+
+| | |
+|---|---|
+| **Import** | `androidx.compose.foundation.clickable`, `androidx.compose.ui.semantics.Role` |
+| **Applied to** | Branch rows (Level 1 and Level 2) |
+
+Provides the click target for branch rows and marks the element as a button so TalkBack appends `"button"` to the announcement.
+
+```kotlin
+.clickable(
+    role = Role.Button,
+    onClick = { expanded[node.id] = !isOpen }
+)
+```
+
+Pass no `onClickLabel` here. Because `expand()`/`collapse()` already name the action, adding a label on the `clickable` as well causes TalkBack to speak the verb twice.
+
+Place `clickable` **before** `heightIn` and `padding` in the modifier chain so that the full row area — including the minimum touch-target padding — is the interactive target.
+
+---
+
+## `Modifier.toggleable(value, role, onValueChange)`
+
+| | |
+|---|---|
+| **Import** | `androidx.compose.foundation.selection.toggleable` |
+| **Applied to** | Leaf rows only (Level 3) |
+
+Provides four things with a single modifier: a click target, the on/off state value, the `Role.Checkbox` role (so TalkBack announces `"checkbox"`), and an automatic state announcement (`"checked"` or `"not checked"`).
+
+```kotlin
+.toggleable(
+    value = isChecked,
+    role = Role.Checkbox,
+    onValueChange = { selected[node.id] = it }
+)
+```
+
+Place `toggleable` **before** `heightIn` and `padding` so the full row area is tappable. Because `toggleable` already announces the checked state, set `contentDescription = null` on any icon inside the row — a non-null description would duplicate the readout.
+
+---
+
+## `mergeDescendants = true`
+
+| | |
+|---|---|
+| **Usage** | `Modifier.semantics(mergeDescendants = true) { ... }` |
+| **Applied to** | Every row container (both branch and leaf) |
+
+Merges all descendant semantics nodes into a single focusable accessibility node. Without it, TalkBack stops on the arrow/checkbox icon separately from the label text, producing two focus stops per row instead of one. With it, the user lands on the whole row — icon plus label — as a single coherent element.
+
+```kotlin
+Row(
+    modifier = Modifier
+        .toggleable(/* ... */)
+        .heightIn(min = 48.dp)
+        .semantics(mergeDescendants = true) {
+            collectionItemInfo = CollectionItemInfo(/* ... */)
+        }
+) {
+    Icon(/* contentDescription = null */)
+    Text(node.label)
+}
+```
+
+---
+
+## `Modifier.heightIn(min = 48.dp)`
+
+| | |
+|---|---|
+| **Import** | `androidx.compose.foundation.layout.heightIn` |
+| **Applied to** | Every row container |
+
+Guarantees a minimum 48 dp touch target on every row. This satisfies the WCAG 2.5.5 target-size requirement and benefits users of Switch Access and motor-impairment input methods. A bare `clickable` or `toggleable` `Row` is **not** covered by Material 3's automatic 48 dp enforcement (which applies only to Material components such as `Checkbox` and `Button`) — you must add `heightIn(min = 48.dp)` yourself.
+
+```kotlin
+.heightIn(min = 48.dp)
+```
+
+---
+
+## `itemsIndexed` with a stable `key` (LazyColumn variant)
+
+| | |
+|---|---|
+| **Import** | `androidx.compose.foundation.lazy.itemsIndexed` |
+| **Applied to** | The outer `LazyColumn` in `LazyNestedAccessibleList.kt` |
+
+```kotlin
+itemsIndexed(
+    items = tree,
+    key = { _, node -> node.id }
+) { index, node ->
+    TreeNodeRow(
+        node = node,
+        level = 1,
+        indexInParent = index,
+        expanded = expanded,
+        selected = selected,
+    )
+}
+```
+
+Passing a `key` lambda gives each item a stable identity across recompositions. Without it, Compose cannot match rows to their previous semantics nodes after recycling, and TalkBack loses its focus position when items scroll off screen and back on. Keys must be **globally unique within the entire list** — the implementation uses path-based slugs (e.g. `"human-resources/recruiting/tech-talent"`) so duplicate labels in different branches do not collide.
+
+---
+
+## `parseOutline(text)` utility
+
+| | |
+|---|---|
+| **Defined in** | `LazyNestedAccessibleList.kt` |
+| **Applied to** | Converts the `DEPARTMENT_OUTLINE` string literal into the `departmentTree: List<TreeNode>` fed to `LazyNestedAccessibleListScreen` |
+
+`parseOutline` is a private utility function that parses an indented two-space-per-level outline (where each node is prefixed with `"- "`) into a forest of `TreeNode` objects. It is not an accessibility API in itself, but it is part of the public-facing demo surface — the same pattern can be adapted for any text-defined tree structure.
+
+Node IDs are automatically generated as slugified ancestor paths (e.g., `"human-resources/recruiting/tech-talent"`), which guarantees uniqueness across the whole tree even when the same label appears in different branches (such as `"Compliance"` under both HR and Finance). This uniqueness is what makes the `expanded` and `selected` state maps safe to key by node ID.
+
+```kotlin
+private fun parseOutline(outline: String): List<TreeNode> {
+    class Builder(val id: String, val label: String) {
+        val children = mutableListOf<Builder>()
+    }
+    val roots = mutableListOf<Builder>()
+    val stack = ArrayDeque<Pair<Int, Builder>>()
+
+    outline.lineSequence()
+        .filter { it.isNotBlank() }
+        .forEach { line ->
+            val dash = line.indexOf('-')
+            val depth = dash / 2
+            val label = line.substring(dash + 1).trim()
+            while (stack.isNotEmpty() && stack.last().first >= depth) stack.removeLast()
+            val parent = stack.lastOrNull()?.second
+            val slugLabel = slug(label)
+            val id = if (parent == null) slugLabel else "${parent.id}/$slugLabel"
+            val builder = Builder(id, label)
+            if (parent == null) roots += builder else parent.children += builder
+            stack.addLast(depth to builder)
+        }
+
+    fun toNode(b: Builder): TreeNode =
+        TreeNode(id = b.id, label = b.label, children = b.children.map(::toNode))
+    return roots.map(::toNode)
+}
+```
+
+---
+
+## `DemoSwitcher` composable
+
+| | |
+|---|---|
+| **Defined in** | `MainActivity.kt` |
+| **Applied to** | Top of the screen; lets the user switch between the Column and LazyColumn variants |
+
+`DemoSwitcher` is a Material 3 `SingleChoiceSegmentedButtonRow` wrapped in a named `Column`. It switches the active demo between `NestedAccessibleListScreen` (Column variant) and `LazyNestedAccessibleListScreen` (LazyColumn variant). It is itself an example of the same accessibility principles the demos illustrate: each `SegmentedButton` announces its selected/not-selected state to TalkBack automatically via the Material component semantics, and the group is named by a visible `"List type"` label immediately above it.
+
+```kotlin
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun DemoSwitcher(
+    selected: Demo,
+    onSelect: (Demo) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val demos = Demo.entries
+    Column(modifier = modifier) {
+        Text(
+            text = "List type",
+            style = MaterialTheme.typography.labelMedium,
+            modifier = Modifier.padding(bottom = 4.dp),
+        )
+        SingleChoiceSegmentedButtonRow {
+            demos.forEachIndexed { index, demo ->
+                SegmentedButton(
+                    selected = demo == selected,
+                    onClick = { onSelect(demo) },
+                    shape = SegmentedButtonDefaults.itemShape(index = index, count = demos.size),
+                ) {
+                    Text(demo.label)
+                }
+            }
+        }
+    }
+}
+```
+
+<Note>
+Android has no `fieldset`/`legend` equivalent that injects a group name into each option's announcement. A visible adjacent label — `"List type"` above the row — is the recommended naming strategy: TalkBack reads it as the focus stop immediately before the first segment, labelling the control group for both TalkBack users and sighted users.
+</Note>
+
+---
+
+## Quick-reference table
+
+| API | Where applied | TalkBack effect |
+|---|---|---|
+| `semantics { heading() }` | List title | "heading" role; navigable via heading gesture |
+| `CollectionInfo(n, 1)` | Every Column / LazyColumn container | "in list, N items" on focus entry |
+| `CollectionItemInfo(i, 1, 0, 1)` | Every row | "X of N" position (depends on verbosity settings) |
+| `expand { }` / `collapse { }` | Branch rows | "expanded"/"collapsed" state + named action in menu |
+| `clickable(role = Role.Button)` | Branch rows | "button" role; tap/double-tap toggles |
+| `toggleable(value, role = Role.Checkbox, onValueChange)` | Leaf rows | "checkbox" role; "checked"/"not checked" state |
+| `semantics(mergeDescendants = true)` | Every row | Icon + label merged into one focus stop |
+| `heightIn(min = 48.dp)` | Every row | 48 dp minimum touch target (WCAG 2.5.5) |
+| `itemsIndexed(key = …)` | LazyColumn `itemsIndexed` | Stable identity; TalkBack focus survives recycling |
+| `parseOutline(text)` | `LazyNestedAccessibleList.kt` data setup | N/A — utility; produces path-based IDs ensuring unique keys |
+| `DemoSwitcher` | `MainActivity.kt` host screen | N/A — segmented button switcher; accessible via Material semantics |
+
+---
+
+<Note>
+For the full Android SDK reference, see:
+- [`SemanticsProperties`](https://developer.android.com/reference/kotlin/androidx/compose/ui/semantics/SemanticsProperties) — all semantic property keys including `heading`, `collectionInfo`, `collectionItemInfo`, `expand`, and `collapse`.
+- [`CollectionInfo`](https://developer.android.com/reference/kotlin/androidx/compose/ui/semantics/CollectionInfo) — constructor parameters and their relationship to `CollectionItemInfo`.
+</Note>

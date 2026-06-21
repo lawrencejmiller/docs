@@ -1,0 +1,59 @@
+{
+  "$schema": "https://mintlify.com/docs.json",
+  "name": "Nested Accessible List",
+  "theme": "palm",
+  "colors": {
+    "primary": "#3DDC84",
+    "light": "#E8F5E9",
+    "dark": "#1B5E20"
+  },
+  "favicon": "/favicon.svg",
+  "navigation": {
+    "groups": [
+      {
+        "group": "Overview",
+        "pages": [
+          "introduction",
+          "quickstart"
+        ]
+      },
+      {
+        "group": "Core Concepts",
+        "pages": [
+          "concepts/tree-model",
+          "concepts/accessibility-semantics",
+          "concepts/talkback-announcements"
+        ]
+      },
+      {
+        "group": "Components",
+        "pages": [
+          "components/nested-accessible-list",
+          "components/lazy-nested-accessible-list",
+          "components/tree-node"
+        ]
+      },
+      {
+        "group": "Guides",
+        "pages": [
+          "guides/integrating",
+          "guides/customizing",
+          "guides/keyboard-navigation"
+        ]
+      },
+      {
+        "group": "Reference",
+        "pages": [
+          "reference/accessibility-apis",
+          "reference/troubleshooting"
+        ]
+      }
+    ]
+  },
+  "navbar": {
+    "primary": {
+      "type": "github",
+      "href": "https://github.com/LMiller-Applause/android-jetpack-nestedlist"
+    }
+  }
+}

@@ -1,0 +1,191 @@
+---
+title: "TreeNode Data Model for Accessible Compose Nested Lists"
+sidebarTitle: "Tree Model"
+description: "Learn how TreeNode powers three-level nested lists in Jetpack Compose, with recursive parent-child relationships and leaf detection via isEmpty."
+---
+
+`TreeNode` is the data backbone of every variant in the Nested Accessible List reference implementation. Both the `Column`-based `NestedAccessibleListScreen` and the `LazyColumn`-based `LazyNestedAccessibleListScreen` consume the same type, so you only need to learn one data model regardless of which container you choose.
+
+## The TreeNode data class
+
+The definition comes directly from `NestedAccessibleList.kt`:
+
+```kotlin
+data class TreeNode(
+    val id: String,
+    val label: String,
+    val children: List<TreeNode> = emptyList()
+) {
+    val isLeaf: Boolean get() = children.isEmpty()
+}
+```
+
+### Fields
+
+| Field | Type | Purpose |
+|-------|------|---------|
+| `id` | `String` | Stable unique identifier used as a `LazyColumn` key and as the key in the `expanded`/`selected` state maps. |
+| `label` | `String` | The human-readable text rendered in the row and announced by TalkBack. |
+| `children` | `List<TreeNode>` | The node's direct children. An empty list signals a leaf. Defaults to `emptyList()`, so you never need to supply it for leaf nodes. |
+
+### The `isLeaf` computed property
+
+```kotlin
+val isLeaf: Boolean get() = children.isEmpty()
+```
+
+`isLeaf` returns `true` when a node has no children. The rendering logic checks this property to decide whether to draw an expand/collapse button (`Role.Button`) or a checkbox (`Role.Checkbox`). Because it is a computed property derived from `children`, you never have to keep it in sync manually.
+
+---
+
+## Building a tree
+
+Construct a tree by nesting `TreeNode` literals. The three-level structure — category → subcategory → product — maps directly to the constructor:
+
+```kotlin
+val sampleTree: List<TreeNode> = listOf(
+    TreeNode(
+        id = "electronics",
+        label = "Electronics",
+        children = listOf(
+            TreeNode(
+                id = "computers",
+                label = "Computers",
+                children = listOf(
+                    TreeNode(id = "laptops",   label = "Laptops"),
+                    TreeNode(id = "desktops",  label = "Desktops"),
+                )
+            ),
+            TreeNode(
+                id = "phones",
+                label = "Phones",
+                children = listOf(
+                    TreeNode(id = "android",         label = "Android phones"),
+                    TreeNode(id = "feature_phones",  label = "Feature phones"),
+                )
+            ),
+        )
+    ),
+    TreeNode(
+        id = "clothing",
+        label = "Clothing",
+        children = listOf(
+            TreeNode(
+                id = "mens",
+                label = "Men's",
+                children = listOf(
+                    TreeNode(id = "shirts",   label = "Shirts"),
+                    TreeNode(id = "trousers", label = "Trousers"),
+                )
+            ),
+            TreeNode(
+                id = "women",
+                label = "Women's",
+                children = listOf(
+                    TreeNode(id = "dresses", label = "Dresses"),
+                    TreeNode(id = "skirts",  label = "Skirts"),
+                )
+            ),
+        )
+    ),
+)
+```
+
+`TreeNode` is recursive: any node can be both a child and a parent. The implementation renders up to three levels deep, but the data class itself imposes no maximum depth.
+
+---
+
+## IDs must be unique across the entire tree
+
+Every `id` value must be globally unique within a tree. The `expanded` and `selected` state maps are both keyed by `id`, so two nodes sharing the same `id` would share expand/collapse and check state — causing silent, hard-to-debug bugs.
+
+The `LazyNestedAccessibleList.kt` variant enforces uniqueness automatically by constructing **slug paths**. Each node's `id` is built by appending its slugified label to its parent's `id`, separated by `/`:
+
+```
+human-resources
+human-resources/recruiting
+human-resources/recruiting/tech-talent
+human-resources/benefits
+human-resources/benefits/health-care
+finance/audit/compliance      ← distinct from human-resources/relations/compliance
+```
+
+This means two nodes with the same label in different branches (for example, `"Compliance"` appears under both Human Resources and Finance) get different `id`s and never interfere.
+
+When you build trees by hand (as in the `Column` variant sample), you are responsible for keeping `id`s unique. Use the slug-path convention for anything beyond a trivial demo.
+
+---
+
+## Stable IDs and LazyColumn key-based identity
+
+Pass each node's `id` as the `key` parameter to `itemsIndexed` in a `LazyColumn`:
+
+```kotlin
+LazyColumn {
+    itemsIndexed(tree, key = { _, node -> node.id }) { index, node ->
+        TreeNodeRow(node = node, /* … */)
+    }
+}
+```
+
+A `LazyColumn` destroys and recreates composables as they scroll off-screen. Without a stable key, the framework uses positional identity: scroll an item off and back on and it gets a brand-new composable instance, resetting its internal state and — critically — causing TalkBack to lose focus on that row. Supplying `node.id` as the key tells Compose that a recycled slot belongs to the same logical item, so:
+
+- The `expanded`/`selected` state maps (keyed by `id`) survive scroll and return the correct value when the row is recomposed.
+- TalkBack's focus anchor stays attached to the logical row, not to the slot index, eliminating the "focus jumps to the top" bug on scroll.
+
+---
+
+## The `parseOutline()` utility
+
+The `LazyNestedAccessibleList.kt` variant ships a helper function that converts a two-space-indented plain-text outline into a `List<TreeNode>`, including automatic slug-path ID generation. It is declared `private` in the reference implementation — it lives alongside its usage in the same file rather than being exposed as a library API. Copy it into your own project and adjust the signature visibility as needed:
+
+```kotlin
+fun parseOutline(outline: String): List<TreeNode>
+```
+
+### Example input
+
+```
+- Human Resources
+  - Recruiting
+    - Tech Talent
+    - Exec Search
+  - Benefits
+    - Health Care
+    - Retirement
+- Technology
+  - Software
+    - Frontend
+    - Backend
+```
+
+### Resulting tree (abbreviated)
+
+```
+TreeNode(id="human-resources",        label="Human Resources", children=[
+  TreeNode(id="human-resources/recruiting", label="Recruiting", children=[
+    TreeNode(id="human-resources/recruiting/tech-talent", label="Tech Talent"),
+    TreeNode(id="human-resources/recruiting/exec-search", label="Exec Search"),
+  ]),
+  TreeNode(id="human-resources/benefits", label="Benefits", children=[
+    TreeNode(id="human-resources/benefits/health-care",  label="Health Care"),
+    TreeNode(id="human-resources/benefits/retirement",   label="Retirement"),
+  ]),
+]),
+TreeNode(id="technology", label="Technology", children=[
+  TreeNode(id="technology/software", label="Software", children=[
+    TreeNode(id="technology/software/frontend", label="Frontend"),
+    TreeNode(id="technology/software/backend",  label="Backend"),
+  ]),
+]),
+```
+
+The `slug()` helper lowercases the label and replaces any sequence of non-alphanumeric characters with a single hyphen, so `"Tech Talent"` becomes `"tech-talent"` and `"CI/CD Pipelines"` becomes `"ci-cd-pipelines"`.
+
+Use `parseOutline()` when you want to edit tree content in a single readable block instead of nested constructor calls. For server-driven or database-backed trees, build `TreeNode` objects directly from your model layer and assign IDs from your backend's primary keys.
+
+---
+
+<Note>
+  Leaf nodes (`isLeaf == true`) are rendered as checkboxes with `toggleable(role = Role.Checkbox)`. Branch nodes (`isLeaf == false`) are rendered as expand/collapse buttons with `clickable(role = Role.Button)`. The `isLeaf` computed property is the single decision point — there is no separate type for leaves and branches.
+</Note>

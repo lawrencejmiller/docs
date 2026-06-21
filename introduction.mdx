@@ -1,0 +1,144 @@
+---
+title: "How Nested Accessible List Works in Jetpack Compose"
+sidebarTitle: "Introduction"
+description: "Discover how Nested Accessible List uses Jetpack Compose semantics to build a three-level TalkBack-accessible expandable list with no extra libraries."
+---
+
+The Nested Accessible List is a reference app that shows you exactly how to build a three-level expandable list in Jetpack Compose where every node is fully operable by a TalkBack screen-reader user — with no third-party libraries, no custom `AccessibilityDelegate`, and no workarounds.
+
+## What you get from this reference
+
+The Nested Accessible List gives you a working, fully annotated Jetpack Compose implementation of a three-level expandable nested list — the kind of structure that appears in category browsers, org charts, and settings trees — where every node is reachable and operable by a TalkBack screen-reader user without workarounds or hacks.
+
+Running the app and exploring the source answers two questions at once: **what does a correctly-built nested list sound like under TalkBack**, and **which exact Compose APIs produce those announcements**. The source files are dense with inline commentary that explains every decision, so you can read the code as a tutorial rather than reverse-engineering it yourself.
+
+<Note>
+  This is a **reference and demo application**, not a published library artifact. There is no Maven coordinate to add to your `build.gradle`. Instead, you copy or adapt the composables — `NestedAccessibleListScreen`, `LazyNestedAccessibleListScreen`, and `TreeNodeRow` — and the accompanying semantic patterns directly into your own project.
+</Note>
+
+---
+
+## The tree structure
+
+Both variants render the same three-level expandable tree pattern:
+
+```
+Heading (navigable by TalkBack heading shortcut)
+└─ Level 1: Branch     — expand / collapse  (Role.Button)
+   └─ Level 2: Branch  — expand / collapse  (Role.Button)
+      └─ Level 3: Leaf — selectable         (Role.Checkbox)
+```
+
+Levels 1 and 2 are branch rows: tapping or double-tapping them expands or collapses their children. Level 3 nodes are leaf rows: tapping or double-tapping them toggles a checked/unchecked state. The entire tree is operable by swipe navigation, double-tap activation, and hardware keyboard or D-pad — no custom input handling required.
+
+---
+
+## Two rendering variants
+
+The app ships two implementations of the same accessible tree, selectable with a segmented-button switcher at the top of the screen. They announce identically to TalkBack; only the Compose container differs.
+
+<CardGroup cols={2}>
+  <Card title="Column variant" icon="table-columns">
+    **File:** `NestedAccessibleList.kt`
+
+    Uses plain nested `Column`s — composed eagerly, all nodes always in the Compose tree. Best for small, fixed data sets. This is the **baseline**: the full accessibility rationale and every API decision is documented here. Read this file first.
+  </Card>
+  <Card title="LazyColumn variant" icon="layer-group">
+    **File:** `LazyNestedAccessibleList.kt`
+
+    Uses a `LazyColumn` outer list with nested `Column` sub-groups — virtualized, composes only on-screen rows. Best for large or server-backed data sets (the sample tree has 5 departments, 15 teams, and 45 leaf functions). Reads the baseline first, then documents only what changes when the outer container becomes lazy.
+  </Card>
+</CardGroup>
+
+The `LazyColumn` variant introduces three structural differences driven entirely by laziness:
+
+1. **Explicit `CollectionInfo`** — A `LazyColumn` automatically contributes `CollectionInfo`, but with an unknown row count (`rowCount = -1`). TalkBack can say *"in list"* but cannot form *"1 of N"*. The variant overrides this with the real count, so position announcements work at the top level just as they do in the nested sub-groups.
+2. **Mandatory state hoisting** — A `LazyColumn` destroys and recreates row composables as they scroll off-screen. Any expanded/selected state kept inside a row would reset on scroll. The variant hoists all state into `SnapshotStateMap`s keyed by node ID, outside the lazy items.
+3. **Stable item keys** — Each item receives a stable `key = node.id` so that TalkBack focus and row state survive recycling.
+
+---
+
+## Key accessibility features
+
+Every accessible behavior in the app is produced by first-party Jetpack Compose semantics APIs. There are no custom `AccessibilityDelegate` subclasses, no reflection, and no third-party accessibility libraries.
+
+| API | What it does for TalkBack |
+|---|---|
+| `semantics { heading() }` | Marks the list title as a navigable heading — reachable via TalkBack's *"navigate by headings"* gesture |
+| `CollectionInfo(rowCount, columnCount = 1)` | Announces *"in list, N items"* when TalkBack focus enters the container; set manually on `Column` (automatic on `LazyColumn`, but overridden for a known count) |
+| `CollectionItemInfo(rowIndex, …)` | Supplies the per-row index, enabling the *"1 of N"* position announcement alongside `CollectionInfo` |
+| `expand { … }` / `collapse { … }` | Registers a dedicated expand/collapse action that both **names** the action in TalkBack's actions menu and **derives** the *"expanded"* / *"collapsed"* state label automatically — no separate `stateDescription` needed |
+| `Role.Button` on branch rows | Announces branch rows as buttons so TalkBack says *"double tap to activate"* |
+| `toggleable(value, role = Role.Checkbox)` | On leaf rows: supplies the click target, on/off value, *"checkbox"* role, and automatic *"checked"* / *"not checked"* state |
+| `mergeDescendants = true` | Collapses the icon and label of each row into a **single focus stop**, so TalkBack lands on the whole row rather than each child glyph separately |
+
+<Note>
+  Whether TalkBack voices the *"N of M"* position index on every item depends on the user's **Verbosity ▸ List and grid info** setting and the TalkBack/OS version. The reliable announcement you can always validate against is the list **size** spoken when focus first enters a container (*"in list, N items"*). The `CollectionItemInfo` is still required even when verbosity is lower, because Switch Access, Braille displays, and automated accessibility scanners all depend on a correct node tree.
+</Note>
+
+---
+
+## How depth is conveyed without a tree role
+
+Android's TalkBack has no concept of a tree or hierarchy level — there is no *"level 2"* announcement. Depth is instead modeled as **collections within collections**: each expanded branch wraps its children in a new `Column` tagged with its own `CollectionInfo`. When TalkBack focus crosses into that inner container, it announces the sub-list's size anew (*"in list, 3 items"*). That re-announcement — the fact that a **new list has been entered** — is the depth cue.
+
+This means you should never fake depth with spoken *"level N"* strings in `contentDescription`. Use nested `CollectionInfo` structures instead; they produce the correct announcement on current TalkBack and remain correct on future versions.
+
+---
+
+## What TalkBack actually announces
+
+Here is what you hear navigating the **Column** variant (the *"Product Categories"* tree):
+
+| Action | Announcement |
+|---|---|
+| Swipe to the heading | *"Product Categories, heading"* |
+| Enter the top-level list | *"in list, 2 items"* |
+| Land on a collapsed branch | *"Electronics, collapsed, button. Double tap to activate."* |
+| Expand the branch, enter its sub-list | *"in list, 2 items"* |
+| Land on a leaf (unchecked) | *"Laptops, not checked, checkbox. Double tap to toggle."* |
+| Toggle the leaf | *"Laptops, checked"* |
+
+The **LazyColumn** variant announces the same pattern over its *"Departments"* tree, with *"1 of 5"* position announcements at the top level (when verbosity allows) because `CollectionInfo` carries a real count.
+
+---
+
+## Keyboard and D-pad support
+
+Because every interactive row uses `Modifier.clickable` (branches) or `Modifier.toggleable` (leaves), and the variant switcher is a Material `SegmentedButton`, the entire screen is operable with a hardware keyboard or D-pad at no extra cost:
+
+- **Tab / arrow keys / D-pad** — move focus between the switcher and the rows
+- **Enter / D-pad center / NumPad Enter** — expand, collapse, or toggle the focused row
+
+<Note>
+  Compose's `clickable` and `toggleable` activate on **Enter** and D-pad center, **not the Space bar**, unlike native Android Views or HTML buttons. If your design requires Space to activate a row, add an explicit `onKeyEvent` handler for `Key.Spacebar`.
+</Note>
+
+---
+
+## Requirements
+
+| Requirement | Value |
+|---|---|
+| `minSdk` | 24 (Android 7.0) |
+| `compileSdk` / `targetSdk` | 35 |
+| Compose BOM | `2024.12.01` |
+| Kotlin | `2.1.0` |
+| AGP | `8.7.3` |
+| Gradle | `8.9` |
+| JDK | 17 |
+
+No third-party dependencies are added beyond the standard Compose BOM, `androidx.core:core-ktx`, and `androidx.activity:activity-compose`.
+
+---
+
+## Where to go next
+
+<CardGroup cols={2}>
+  <Card title="Quick Start" icon="rocket" href="/quickstart">
+    Clone the repo, open in Android Studio, and run on a TalkBack-enabled device.
+  </Card>
+  <Card title="Accessibility Semantics" icon="universal-access" href="/concepts/accessibility-semantics">
+    Deep dive into every semantics API used — `CollectionInfo`, `expand()`/`collapse()`, `Role`, `mergeDescendants`, and more.
+  </Card>
+</CardGroup>

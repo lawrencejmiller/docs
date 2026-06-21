@@ -1,0 +1,141 @@
+---
+title: "Customize the Accessible List's Appearance and Data"
+sidebarTitle: "Customizing"
+description: "Change colors, icons, row height, and data in the Nested Accessible List while preserving all TalkBack and keyboard accessibility semantics."
+---
+
+The Nested Accessible List's visual appearance is controlled entirely by Compose modifiers and `MaterialTheme` — you can restyle rows, swap icons, and change colors without touching the accessibility semantics. The semantic layer (roles, actions, state, collection structure) is expressed through dedicated Compose semantics APIs that are entirely separate from layout and drawing, so visual changes do not silently break TalkBack behavior. The sections below show the knobs that are safe to turn, and end with a clear list of the semantics you must leave in place.
+
+---
+
+## Changing row colors and typography
+
+Every row in the reference implementation reads colors and text styles from `MaterialTheme.colorScheme` and `MaterialTheme.typography`. To restyle the list, wrap the composable in a custom `MaterialTheme` rather than editing the composable itself. This keeps your color and type tokens in one place and leaves the semantic code untouched.
+
+```kotlin
+MaterialTheme(
+    colorScheme = lightColorScheme(
+        primary = Color(0xFF1565C0),
+        onSurface = Color(0xFF212121)
+    )
+) {
+    NestedAccessibleListScreen()
+}
+```
+
+For dark-mode support, supply a `darkColorScheme` and switch between them based on the system's `isSystemInDarkTheme()`:
+
+```kotlin
+MaterialTheme(
+    colorScheme = if (isSystemInDarkTheme()) myDarkColors else myLightColors
+) {
+    NestedAccessibleListScreen()
+}
+```
+
+You can also swap the typography scale by passing a custom `Typography` object to `MaterialTheme`. The heading uses `MaterialTheme.typography.titleLarge` and the row labels use the default body style — adjust those tokens in your `Typography` to affect the whole list.
+
+---
+
+## Changing minimum row height
+
+Each row applies a `.heightIn(min = 48.dp)` modifier. The 48 dp minimum is the [WCAG 2.5.5 target-size guideline](https://www.w3.org/WAI/WCAG22/Understanding/target-size-minimum.html) and matches the Android accessibility threshold checked by Accessibility Scanner. You can increase the minimum to create more generous touch targets, but you should not go below 48 dp.
+
+```kotlin
+.heightIn(min = 56.dp) // larger touch targets for comfort
+```
+
+If you change row height, verify that the `toggleable` and `clickable` modifiers remain positioned **before** `heightIn` and `padding` in the modifier chain. The reference implementation does this deliberately — placing the interaction modifier first ensures the full row area, including padding, is the tap and keyboard target. Reordering so that `heightIn` comes before `clickable` would shrink the actual interactive region.
+
+---
+
+## Swapping expand/collapse icons
+
+The reference implementation uses chevron icons from `material-icons-extended`:
+
+- `Icons.AutoMirrored.Filled.KeyboardArrowRight` — collapsed state
+- `Icons.Filled.KeyboardArrowDown` — expanded state
+- `Icons.Filled.CheckBox` / `Icons.Filled.CheckBoxOutlineBlank` — leaf checked state
+
+To swap these for different icons, replace the `imageVector` argument in the `Icon` call inside `TreeNodeRow`:
+
+```kotlin
+// Instead of Icons.AutoMirrored.Filled.KeyboardArrowRight / KeyboardArrowDown
+Icon(
+    imageVector = if (isExpanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+    contentDescription = null // decorative — TalkBack uses expand()/collapse() semantics
+)
+```
+
+<Warning>
+  Always keep `contentDescription = null` on decorative icons inside a row. TalkBack reads the row's label from the `mergeDescendants = true` semantics block, which merges the icon and the `Text` into a single focus element. If you set a non-null `contentDescription` on the icon, TalkBack will announce it as a separate element — or, when `mergeDescendants` fuses the icon into the row, it will read both the icon description and the node label, creating a duplicate announcement. The open/closed state is already conveyed by the `expand()` and `collapse()` semantics actions; the icon is purely a visual affordance.
+</Warning>
+
+---
+
+## Replacing sample data
+
+Both variants ship with built-in sample data (`sampleTree` in `NestedAccessibleList.kt`, `departmentTree` in `LazyNestedAccessibleList.kt`). Pass your own `List<TreeNode>` via the `tree` parameter to replace it:
+
+```kotlin
+NestedAccessibleListScreen(tree = myTree)
+LazyNestedAccessibleListScreen(tree = myTree, totalCount = myTree.size)
+```
+
+For the `LazyNestedAccessibleListScreen`, also pass `totalCount` — the total number of top-level items in the collection. This value is what TalkBack announces as the "N" in "1 of N". If the total is not yet known (for example, while a first server page loads), pass `-1`; TalkBack will honestly announce "in list" without a count. Update `totalCount` when the real figure arrives and `CollectionInfo` will update reactively.
+
+See [Build your data tree](/guides/integrating#build-your-data-tree) in the integration guide for details on constructing `TreeNode` hierarchies and choosing stable path-based IDs.
+
+---
+
+## Adding padding and dividers
+
+To add horizontal padding to rows, adjust the `.padding(start = indent, ...)` call inside `TreeNodeRow`. The `start` value drives level indentation (each level adds 20 dp) — add a base horizontal offset on top of that:
+
+```kotlin
+Row(
+    modifier = Modifier
+        .fillMaxWidth()
+        .toggleable(/* ... */)
+        .heightIn(min = 48.dp)
+        .padding(start = indent + 16.dp, end = 16.dp, top = 10.dp, bottom = 10.dp)
+) { /* ... */ }
+```
+
+To insert a visual divider between rows, add a `HorizontalDivider` directly after each `TreeNodeRow` call inside the `forEachIndexed` loop:
+
+```kotlin
+tree.forEachIndexed { index, node ->
+    TreeNodeRow(
+        node = node,
+        level = 1,
+        indexInParent = index,
+        expanded = expanded,
+        selected = selected,
+    )
+    if (index < tree.lastIndex) {
+        HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
+    }
+}
+```
+
+The `HorizontalDivider` is a purely visual element and carries no semantics, so adding it does not affect TalkBack behavior.
+
+---
+
+## What NOT to change
+
+The following semantics are load-bearing for TalkBack, Switch Access, Braille displays, and automated accessibility scanners. Removing or altering any of them will break the accessible behavior the reference implementation is designed to demonstrate.
+
+<Warning>
+  Do not remove or modify these semantics:
+
+  - **`semantics { heading() }` on the title** — this is how TalkBack users navigate directly to the list title using the "navigate by headings" gesture. Without it the title is just another text node.
+  - **`role = Role.Button` on branch rows** — TalkBack announces "button" after the node label, telling the user the row is interactive and can be activated. Removing it turns the row into an un-announced tap target.
+  - **`role = Role.Checkbox` on leaf rows** — set via `toggleable(role = Role.Checkbox, ...)`. TalkBack announces "checkbox" and automatically reads "checked" or "not checked". Removing `Role.Checkbox` silences both the role and the state.
+  - **`expand { ... }` / `collapse { ... }` custom actions** — these are simultaneously the accessibility actions (exposed in TalkBack's actions menu and to Switch Access) and the source of the "expanded" / "collapsed" state announcement. Removing them means TalkBack has no way to tell the user whether a branch is open or closed, and the expand/collapse verb disappears from the actions menu.
+  - **`mergeDescendants = true`** — this collapses the icon and label of a row into a single focusable element. Without it, TalkBack focuses the icon separately from the text, doubling the number of swipes needed to traverse the list and fragmenting the announcement across two focus stops.
+  - **`collectionInfo` on each container Column/LazyColumn** — this is what makes TalkBack announce "in list, N items" when focus enters a group. Removing it eliminates the depth cue that tells users they have moved into a sublist. Without nested `CollectionInfo`, the three-level structure collapses into a flat, undifferentiated stream of nodes.
+  - **`collectionItemInfo` on each row** — provides the per-item position index that TalkBack uses for "1 of N" announcements and that Switch Access uses for scan order. Removing it silences position information and can disrupt Switch Access scanning order.
+  - **Do not set a `contentDescription` on the row container** — the row's announced label comes from the `Text` composable's content merged via `mergeDescendants`. Adding a `contentDescription` to the row's `semantics` block would override that merged label with a static string, breaking the connection to the `TreeNode.label` field and requiring manual updates whenever labels change.
+</Warning>

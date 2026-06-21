@@ -1,0 +1,160 @@
+---
+title: "Integrate Accessible Nested Lists into Your Compose App"
+sidebarTitle: "Integrating"
+description: "Copy the NestedAccessibleList pattern into your Jetpack Compose project and connect it to your own data model with full TalkBack support."
+---
+
+The Nested Accessible List is a **reference implementation**, not a library. There is no artifact to add to your version catalog — you copy the patterns directly into your project, own the code outright, and adapt it to your own data model. The two source files (`NestedAccessibleList.kt` and `LazyNestedAccessibleList.kt`) are self-contained: each one carries a full accessibility rationale in its header comment so future maintainers understand every semantic decision.
+
+<Steps>
+
+  <Step title="Add required dependencies">
+
+    Open `app/build.gradle.kts` and add the following to your `dependencies` block. The Compose BOM pins all Compose artifact versions together so you never have to manage them individually.
+
+    ```kotlin
+    implementation("androidx.core:core-ktx:1.13.1")
+    implementation("androidx.activity:activity-compose:1.9.3")
+
+    // The Compose BOM keeps all Compose artifact versions aligned.
+    val composeBom = platform("androidx.compose:compose-bom:2024.12.01")
+    implementation(composeBom)
+
+    implementation("androidx.compose.ui:ui")
+    implementation("androidx.compose.ui:ui-tooling-preview")
+    implementation("androidx.compose.material3:material3")
+    // Provides Icons.Filled.CheckBox / CheckBoxOutlineBlank used by the list.
+    implementation("androidx.compose.material:material-icons-extended")
+
+    // Tooling for @Preview, debug builds only.
+    debugImplementation("androidx.compose.ui:ui-tooling")
+    ```
+
+    <Note>
+      Replace `2024.12.01` with the BOM version your project already uses. Mixing BOM versions across modules causes duplicate-class build errors. Check the [Compose BOM version mapping](https://developer.android.com/jetpack/compose/bom/bom-mapping) for the latest release.
+    </Note>
+
+  </Step>
+
+  <Step title="Copy the TreeNode data class">
+
+    Copy the `TreeNode` data class — and, if you are using the lazy variant, the `parseOutline()` helper — from the reference implementation into your project. Both live in `com/example/nestedlist/NestedAccessibleList.kt`.
+
+    ```kotlin
+    data class TreeNode(
+        val id: String,
+        val label: String,
+        val children: List<TreeNode> = emptyList()
+    ) {
+        val isLeaf: Boolean get() = children.isEmpty()
+    }
+    ```
+
+    Place `TreeNode` in a package that is visible to your screen composables. If you have a shared `:core` or `:model` module, that is the right home for it. `parseOutline()` is a convenience utility for turning an indented text outline into a node tree — copy it only if you intend to use that parsing approach for your own data.
+
+  </Step>
+
+  <Step title="Choose your rendering variant">
+
+    The reference implementation ships two screen composables. Pick the one that fits your data size:
+
+    | Variant | Composable | Container | When to use |
+    |---------|-----------|-----------|-------------|
+    | **Column** | `NestedAccessibleListScreen` | Nested `Column`s with `verticalScroll` | Small, fully in-memory trees |
+    | **LazyColumn** | `LazyNestedAccessibleListScreen` | `LazyColumn` outer + nested `Column`s | Large trees or server-loaded data |
+
+    **Quick decision guide:**
+
+    - **Fewer than 50 leaf nodes** — use the Column variant. Everything is composed up front, state management is simpler, and there is no risk of the infinite-height error that occurs when you nest two scrollable `LazyColumn`s of the same orientation.
+    - **50 or more leaf nodes, or data loaded from a server** — use the LazyColumn variant. The outer `LazyColumn` composes only the on-screen rows. State is hoisted into `SnapshotStateMap`s keyed by node ID so it survives recycling, and a stable `key` per item preserves TalkBack focus across scrolls.
+
+    Copy the file that matches your choice — `NestedAccessibleList.kt` or `LazyNestedAccessibleList.kt` — into your project and rename the package declaration to match your own.
+
+  </Step>
+
+  <Step title="Build your data tree">
+
+    Replace the sample data with your own by constructing a `List<TreeNode>`. Assign each node a stable, unique `id` — path-based IDs (shown below) are strongly recommended for the LazyColumn variant because the `expanded` and `selected` state maps are keyed by `id`, and duplicate IDs across branches will cause state collisions.
+
+    ```kotlin
+    val myTree = listOf(
+        TreeNode(
+            id = "category-a",
+            label = "Category A",
+            children = listOf(
+                TreeNode(
+                    id = "category-a/sub-1",
+                    label = "Subcategory 1",
+                    children = listOf(
+                        TreeNode(id = "category-a/sub-1/item-x", label = "Item X"),
+                        TreeNode(id = "category-a/sub-1/item-y", label = "Item Y")
+                    )
+                )
+            )
+        )
+    )
+    ```
+
+    The tree is **exactly three levels deep** in the reference implementation: Level 1 (branch) → Level 2 (branch) → Level 3 (leaf checkbox). You can add more levels by extending the recursive `TreeNodeRow` composable, but test TalkBack carefully at each new depth — the `CollectionInfo` nesting model is the only depth cue users hear.
+
+  </Step>
+
+  <Step title="Wire up state">
+
+    Both variants hoist their interaction state into `SnapshotStateMap`s at the top of the tree. In the Column variant this is convenient; in the LazyColumn variant it is **mandatory** — a lazy row that scrolls off-screen is destroyed and recreated, so any state kept inside the row composable is lost.
+
+    Declare `expanded` and `selected` at the call site (or in a `ViewModel`) and pass them into the screen composable:
+
+    ```kotlin
+    val expanded = remember { mutableStateMapOf<String, Boolean>() }
+    val selected = remember { mutableStateMapOf<String, Boolean>() }
+    ```
+
+    - `expanded` — maps a branch node's `id` to `true` when that branch is open.
+    - `selected` — maps a leaf node's `id` to `true` when its checkbox is checked.
+
+    Both maps use the node's `id` as the key, which is why unique, stable IDs matter. If you load data from a server and the IDs can change between loads, clear the maps before applying the new data to avoid stale state.
+
+  </Step>
+
+  <Step title="Call from your Activity or NavHost">
+
+    Call the screen composable inside `setContent` wrapped in `MaterialTheme`. The `MaterialTheme` wrapper is required: the composables reference `MaterialTheme.colorScheme` and `MaterialTheme.typography` for colors and text styles.
+
+    ```kotlin
+    class MainActivity : ComponentActivity() {
+        override fun onCreate(savedInstanceState: Bundle?) {
+            super.onCreate(savedInstanceState)
+            enableEdgeToEdge()
+            setContent {
+                MaterialTheme {
+                    // Column variant — needs a verticalScroll wrapper
+                    NestedAccessibleListScreen(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .verticalScroll(rememberScrollState()),
+                        tree = myTree
+                    )
+                }
+            }
+        }
+    }
+    ```
+
+    If you are using the **LazyColumn variant**, do **not** wrap it in `verticalScroll`. A `LazyColumn` manages its own scrolling; nesting it inside another scrollable of the same orientation throws an `IllegalStateException` at runtime.
+
+    From a **NavHost**, pass the composable as the `composable` lambda body — no changes to the composable itself are needed.
+
+  </Step>
+
+</Steps>
+
+---
+
+<Tip>
+  Enable TalkBack immediately after completing integration, before writing any other UI code. Run the app on a physical device or emulator, open TalkBack settings, and swipe through every node in the list. Catching a missing `mergeDescendants`, a double-read icon description, or a lost expand/collapse announcement at this stage takes seconds to fix; catching it after more code has been layered on top is significantly harder.
+</Tip>
+
+<Note>
+  For full API details on each composable and every semantic modifier used — `CollectionInfo`, `collectionItemInfo`, `expand()`, `collapse()`, `toggleable`, and `mergeDescendants` — see the component reference pages for `NestedAccessibleListScreen` and `LazyNestedAccessibleListScreen`.
+</Note>

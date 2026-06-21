@@ -1,0 +1,246 @@
+---
+title: "Troubleshooting Accessible Nested Lists in Jetpack Compose"
+sidebarTitle: "Troubleshooting"
+description: "Fix common issues with TalkBack announcements, LazyColumn crashes, missing focus rings, and incorrect collection sizes in Jetpack Compose nested lists."
+---
+
+This page covers the most common problems you'll encounter when building or adapting the Nested Accessible List pattern, with a clear explanation of the cause and a concrete fix for each one.
+
+---
+
+<Accordion title="TalkBack reads every icon separately instead of merging with the label">
+
+**Cause:** `mergeDescendants = true` is missing from the row's semantics modifier, or a decorative icon inside the row has a non-null `contentDescription`. Either condition creates separate focusable nodes — one for the icon and one for the label — so TalkBack stops on each independently.
+
+**Fix:**
+
+1. Add `semantics(mergeDescendants = true) { ... }` to the row container `Row`, not to any individual child:
+
+```kotlin
+Row(
+    modifier = Modifier
+        .toggleable(/* ... */)
+        .heightIn(min = 48.dp)
+        .semantics(mergeDescendants = true) {
+            collectionItemInfo = CollectionItemInfo(
+                rowIndex = indexInParent,
+                rowSpan = 1,
+                columnIndex = 0,
+                columnSpan = 1
+            )
+        }
+) { /* ... */ }
+```
+
+2. Set `contentDescription = null` on every decorative icon in the row. The expand/collapse arrow and the checkbox icon are both decorative — their states are already communicated by `expand()`/`collapse()` and `toggleable()` respectively:
+
+```kotlin
+Icon(
+    imageVector = if (isChecked) Icons.Filled.CheckBox
+                  else Icons.Filled.CheckBoxOutlineBlank,
+    contentDescription = null  // state is announced by toggleable()
+)
+```
+
+</Accordion>
+
+<Accordion title="TalkBack does not announce list size ('in list, N items')">
+
+**Cause:** `CollectionInfo` is not set on the `Column` container, or `rowCount` is `-1` when the actual count is known. Compose adds `CollectionInfo` automatically only to lazy containers (`LazyColumn` / `LazyRow`), and even then it sets `rowCount = -1` (unknown), which prevents TalkBack from forming the full announcement.
+
+**Fix:** Add `semantics { collectionInfo = CollectionInfo(rowCount = items.size, columnCount = 1) }` to every `Column` that wraps a list of items:
+
+```kotlin
+Column(
+    modifier = Modifier.semantics {
+        collectionInfo = CollectionInfo(rowCount = items.size, columnCount = 1)
+    }
+) {
+    items.forEachIndexed { index, node ->
+        TreeNodeRow(node = node, indexInParent = index, /* ... */)
+    }
+}
+```
+
+For `LazyColumn`, override the automatically generated `CollectionInfo` by setting it explicitly on the `LazyColumn` modifier with the real count:
+
+```kotlin
+LazyColumn(
+    modifier = Modifier.semantics {
+        collectionInfo = CollectionInfo(rowCount = totalCount, columnCount = 1)
+    }
+) {
+    itemsIndexed(tree, key = { _, node -> node.id }) { index, node ->
+        TreeNodeRow(node = node, indexInParent = index, /* ... */)
+    }
+}
+```
+
+Pass `-1` for `rowCount` only when the total is genuinely unknown — for example, with an open infinite-scroll cursor. Do not substitute the number of currently loaded rows for an unknown total; that mis-states the true list size.
+
+</Accordion>
+
+<Accordion title="App crashes with 'Vertically scrollable component was measured with an infinity maximum height constraints'">
+
+**Cause:** The `LazyColumn` variant is wrapped in a `verticalScroll` modifier, or placed as a direct child inside another `LazyColumn`. Both conditions give the inner lazy list an unbounded height constraint, which Compose cannot resolve.
+
+**Fix:** Remove the `verticalScroll` modifier. `LazyColumn` manages its own scrolling and must be given a bounded height. If the parent layout uses `verticalScroll`, switch to the `Column` variant (`NestedAccessibleList.kt`) — a plain `Column` composes all rows eagerly and is compatible with a scrollable parent.
+
+```kotlin
+// ✅ Correct — LazyColumn inside a Column with a bounded height modifier
+Column(modifier = Modifier.fillMaxSize()) {
+    // header content ...
+    LazyColumn(modifier = Modifier.fillMaxSize()) {
+        itemsIndexed(tree, key = { _, node -> node.id }) { index, node ->
+            TreeNodeRow(/* ... */)
+        }
+    }
+}
+
+// ❌ Incorrect — LazyColumn inside a verticalScroll container
+Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
+    LazyColumn { /* ... */ }  // crashes: infinite height
+}
+```
+
+</Accordion>
+
+<Accordion title="TalkBack loses focus position when scrolling the LazyColumn">
+
+**Cause:** `LazyColumn` items do not have stable keys. When a row scrolls off screen, Compose destroys its composable. When it scrolls back on, Compose creates a new one — and without a stable key, it cannot match the new node to the old semantics node, so TalkBack cannot restore focus to the same logical row.
+
+**Fix:** Pass a `key` lambda to `itemsIndexed` that returns each node's unique ID:
+
+```kotlin
+itemsIndexed(tree, key = { _, node -> node.id }) { index, node ->
+    TreeNodeRow(
+        node = node,
+        level = 1,
+        indexInParent = index,
+        expanded = expanded,
+        selected = selected,
+    )
+}
+```
+
+Ensure node IDs are **unique across the entire tree**, not just within a single level. Use path-based slugs that include the full ancestor chain — for example, `"human-resources/recruiting/tech-talent"` — so two nodes with the same label in different branches (such as `"Compliance"` under both HR and Finance) do not share an ID and collide in the `expanded`/`selected` state maps.
+
+</Accordion>
+
+<Accordion title="Space key does not activate a row">
+
+**Cause:** Compose's `clickable` and `toggleable` modifiers activate on Enter, NumPad Enter, and D-pad center — **not the Space bar**. This differs from native Android Views and HTML buttons, where Space is a standard activation key.
+
+**Fix:** Add an `onKeyEvent` modifier to the row if Space support is required for your use case. Place it in the modifier chain after `clickable` or `toggleable` so it only intercepts Space and leaves all other key events to the normal Compose pipeline:
+
+```kotlin
+.onKeyEvent { event ->
+    if (event.key == Key.Spacebar && event.type == KeyEventType.KeyUp) {
+        onClick()
+        true
+    } else {
+        false
+    }
+}
+```
+
+Return `true` to signal that the event was consumed. Return `false` for any key you are not handling so Compose can process it normally. Import `androidx.compose.ui.input.key.Key`, `androidx.compose.ui.input.key.KeyEventType`, and `androidx.compose.ui.input.key.onKeyEvent`.
+
+</Accordion>
+
+<Accordion title="TalkBack announces both 'expand' and 'collapse' actions simultaneously">
+
+**Cause:** Both `expand { }` and `collapse { }` are registered inside the same `semantics` block regardless of the current state. The actions menu then offers both a no-op (the action that does not apply) and the live one, which is confusing.
+
+**Fix:** Register only the action that matches the current expanded/collapsed state. Use an `if`/`else` inside the semantics block so exactly one of the two is registered at any given time:
+
+```kotlin
+.semantics(mergeDescendants = true) {
+    collectionItemInfo = CollectionItemInfo(
+        rowIndex = indexInParent,
+        rowSpan = 1,
+        columnIndex = 0,
+        columnSpan = 1
+    )
+    role = Role.Button
+
+    if (isOpen) {
+        collapse { expanded[node.id] = false; true }
+    } else {
+        expand { expanded[node.id] = true; true }
+    }
+}
+```
+
+The presence of `collapse { }` alone tells TalkBack that the node is currently **expanded**; the presence of `expand { }` alone tells TalkBack it is currently **collapsed**. TalkBack derives and speaks the state from whichever action is registered — do not also set `stateDescription`, as that causes the state to be announced twice.
+
+</Accordion>
+
+<Accordion title="Expanded state resets when scrolling in the LazyColumn variant">
+
+**Cause:** The `expanded` or `selected` state map is declared inside the `LazyColumn` lambda or inside the row composable itself. A `LazyColumn` destroys and recreates row composables as they scroll off screen, so any state declared inside a row is lost on recycling.
+
+**Fix:** Hoist both `SnapshotStateMap`s above the `LazyColumn` using `remember`, and pass them down to each row as parameters:
+
+```kotlin
+@Composable
+fun LazyNestedAccessibleListScreen(
+    modifier: Modifier = Modifier,
+    tree: List<TreeNode> = departmentTree,
+    totalCount: Int = tree.size,
+) {
+    val expanded = remember { mutableStateMapOf<String, Boolean>() }
+    val selected = remember { mutableStateMapOf<String, Boolean>() }
+
+    LazyColumn(
+        modifier = modifier.semantics {
+            collectionInfo = CollectionInfo(rowCount = totalCount, columnCount = 1)
+        }
+    ) {
+        itemsIndexed(tree, key = { _, node -> node.id }) { index, node ->
+            TreeNodeRow(
+                node = node,
+                level = 1,
+                indexInParent = index,
+                expanded = expanded,
+                selected = selected,
+            )
+        }
+    }
+}
+```
+
+Because `mutableStateMapOf` is a `SnapshotStateMap`, writes to it trigger recomposition automatically — only the rows that read a changed key recompose, not the whole list.
+
+</Accordion>
+
+<Accordion title="No focus ring visible when navigating with a hardware keyboard">
+
+**Cause:** The row's interactive modifier is `pointerInput` rather than `clickable` or `toggleable`. `pointerInput` processes raw pointer events — it does not create a focusable semantics node, so the Compose focus system ignores the element during keyboard navigation and renders no focus indicator.
+
+**Fix:** Use `Modifier.clickable` for branch rows and `Modifier.toggleable` for leaf rows. Both modifiers register a focusable node with the Compose focus system, which provides built-in focus indication from the Material 3 theme, and they respond to Enter / NumPad Enter / D-pad center out of the box:
+
+```kotlin
+// Branch row — use clickable
+.clickable(
+    role = Role.Button,
+    onClick = { expanded[node.id] = !isOpen }
+)
+
+// Leaf row — use toggleable
+.toggleable(
+    value = isChecked,
+    role = Role.Checkbox,
+    onValueChange = { selected[node.id] = it }
+)
+```
+
+Do not use `pointerInput` alone for click handling on accessible interactive rows. If you need custom gesture handling beyond a simple click, add `pointerInput` as a secondary modifier **after** `clickable`/`toggleable`, not as a replacement for it.
+
+</Accordion>
+
+---
+
+<Note>
+If you encounter an issue not listed here, check the inline comments in `NestedAccessibleList.kt` and `LazyNestedAccessibleList.kt` — each accessibility decision is documented with an explanation of why it was made that way, including the trade-offs that were considered and rejected.
+</Note>

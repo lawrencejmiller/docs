@@ -1,0 +1,154 @@
+---
+title: "NestedAccessibleListScreen: Column-Based Accessible List"
+sidebarTitle: "NestedAccessibleListScreen"
+description: "NestedAccessibleListScreen renders a three-level expandable Column list with full TalkBack semantics. Best for small, static data sets that fit on screen."
+---
+
+`NestedAccessibleListScreen` is the eager-composition variant of the accessible nested list. It composes every row in the tree up front — all three levels are rendered into the Compose tree at once, regardless of whether they are currently visible. This makes it the simplest variant to work with, but it is best suited for small, static data sets (fewer than ~50 visible items) where the overhead of composing the full tree is negligible.
+
+## Signature
+
+```kotlin
+@Composable
+fun NestedAccessibleListScreen(
+    modifier: Modifier = Modifier,
+    tree: List<TreeNode> = sampleTree,
+)
+```
+
+`NestedAccessibleListScreen` accepts an optional `modifier` and an optional `tree`. All interaction state — the map of expanded branch IDs and the map of selected leaf IDs — is hoisted internally using `remember { mutableStateMapOf() }`. You do not manage state yourself when calling this composable.
+
+## Usage
+
+Call `NestedAccessibleListScreen` directly from your `Activity`'s `setContent` block, or from any parent composable:
+
+```kotlin
+setContent {
+    MaterialTheme {
+        NestedAccessibleListScreen()
+    }
+}
+```
+
+To pass your own data, supply a `tree` argument built from [`TreeNode`](/components/tree-node):
+
+```kotlin
+setContent {
+    MaterialTheme {
+        NestedAccessibleListScreen(tree = myProductTree)
+    }
+}
+```
+
+## Component structure
+
+The composable is built from three levels of `TreeNode`, each rendered with a different interaction pattern:
+
+- **Level 1 — Category**: A branch `Row` inside a `Column`. The row is wrapped in `clickable(role = Role.Button)` and registers either `expand { ... }` or `collapse { ... }` in its `semantics` block, depending on its current state.
+- **Level 2 — Subcategory**: Identical to Level 1 — a branch row with `clickable(role = Role.Button)` and `expand`/`collapse` semantics — nested inside the expanded Level 1 `Column`.
+- **Level 3 — Product**: A leaf `Row` wrapped in `toggleable(role = Role.Checkbox)`. TalkBack automatically announces `"checked"` / `"not checked"` based on the toggle state.
+
+The diagram below shows the full two-category tree. `CollectionInfo` annotations belong to the `Column` *containers* that wrap each group of siblings — not to the branch rows themselves. That distinction matters: when focus crosses into a tagged `Column`, TalkBack fires the `"in list, N items"` announcement.
+
+```
+Product Categories      ← heading()
+
+Column [CollectionInfo(2,1)]         ← top-level container, 2 categories
+├─ Electronics          ← Role.Button (expand/collapse)
+│  Column [CollectionInfo(2,1)]      ← Electronics' children, 2 subcategories
+│  ├─ Computers         ← Role.Button (expand/collapse)
+│  │  Column [CollectionInfo(2,1)]   ← Computers' children, 2 products
+│  │  ├─ Laptops        ← Role.Checkbox
+│  │  └─ Desktops       ← Role.Checkbox
+│  └─ Phones            ← Role.Button (expand/collapse)
+│     Column [CollectionInfo(2,1)]   ← Phones' children, 2 products
+│     ├─ Android phones ← Role.Checkbox
+│     └─ Feature phones ← Role.Checkbox
+└─ Clothing             ← Role.Button (expand/collapse)
+   Column [CollectionInfo(2,1)]      ← Clothing's children, 2 subcategories
+   ├─ Men's             ← Role.Button (expand/collapse)
+   │  Column [CollectionInfo(2,1)]   ← Men's children, 2 products
+   │  ├─ Shirts         ← Role.Checkbox
+   │  └─ Trousers       ← Role.Checkbox
+   └─ Women's           ← Role.Button (expand/collapse)
+      Column [CollectionInfo(2,1)]   ← Women's children, 2 products
+      ├─ Dresses        ← Role.Checkbox
+      └─ Skirts         ← Role.Checkbox
+```
+
+This nested-collections model is the depth signal that TalkBack users rely on — there is no tree role in TalkBack, and indentation is visual only. Each time focus crosses into a new tagged `Column`, TalkBack announces the group size afresh.
+
+## Accessibility annotations applied
+
+Every node in the tree carries a precise set of semantics annotations:
+
+- **`semantics { heading() }`** on the title `Text` row — lets TalkBack users jump directly to the list heading via the "Navigate by headings" gesture.
+- **`semantics { collectionInfo = CollectionInfo(rowCount, columnCount = 1) }`** on each `Column` container — tells TalkBack the size of each group so it can announce `"in list, N items"` when focus enters that group. Compose does **not** add this automatically to plain `Column`s, so you must supply it manually.
+- **`semantics(mergeDescendants = true) { collectionItemInfo = CollectionItemInfo(rowIndex, rowSpan = 1, columnIndex = 0, columnSpan = 1) }`** on each row — collapses the icon and label into a single focusable element, and records the row's position within its parent group. When paired with a `CollectionInfo` on the enclosing container, TalkBack can announce `"1 of 2"` per item (subject to the user's verbosity settings).
+- **`expand { ... }` or `collapse { ... }`** registered in the branch row's `semantics` block based on the current `expanded` state — the action that is registered also drives the spoken state. When `expand` is present, TalkBack derives and announces `"collapsed"`; when `collapse` is present, it announces `"expanded"`. Only the action matching the current state is ever registered, so the actions menu never offers a no-op.
+- **`heightIn(min = 48.dp)`** on every row — guarantees the minimum 48 dp touch target required by Material accessibility guidelines. A bare `clickable` or `toggleable` `Row` is not covered by Material's automatic 48 dp enforcement, so this modifier must be set explicitly.
+
+## Sample data
+
+The built-in demo uses a two-category, three-level product tree:
+
+```kotlin
+val sampleTree: List<TreeNode> = listOf(
+    TreeNode(
+        id = "electronics",
+        label = "Electronics",
+        children = listOf(
+            TreeNode(
+                id = "computers",
+                label = "Computers",
+                children = listOf(
+                    TreeNode("laptops", "Laptops"),
+                    TreeNode("desktops", "Desktops"),
+                )
+            ),
+            TreeNode(
+                id = "phones",
+                label = "Phones",
+                children = listOf(
+                    TreeNode("android", "Android phones"),
+                    TreeNode("feature_phones", "Feature phones"),
+                )
+            ),
+        )
+    ),
+    TreeNode(
+        id = "clothing",
+        label = "Clothing",
+        children = listOf(
+            TreeNode(
+                id = "mens",
+                label = "Men's",
+                children = listOf(
+                    TreeNode("shirts", "Shirts"),
+                    TreeNode("trousers", "Trousers"),
+                )
+            ),
+            TreeNode(
+                id = "women",
+                label = "Women's",
+                children = listOf(
+                    TreeNode("dresses", "Dresses"),
+                    TreeNode("skirts", "Skirts"),
+                )
+            ),
+        )
+    ),
+)
+```
+
+Pass your own `List<TreeNode>` as the `tree` parameter to replace this sample.
+
+## When to use this variant
+
+- Use `NestedAccessibleListScreen` when the full tree has fewer than ~50 visible items.
+- Use it when you need all rows composed immediately — for example, during screenshot tests or UI automation that inspects the full composition tree.
+- Use [`LazyNestedAccessibleListScreen`](/components/lazy-nested-accessible-list) instead when your list could grow large, or when data is loaded from a server.
+
+<Note>
+`NestedAccessibleListScreen` wraps its content in a `verticalScroll` modifier. Do **not** place it inside a `LazyColumn` or add another `verticalScroll` around it — nesting two scrollable containers of the same orientation causes an infinite height measurement error at runtime.
+</Note>

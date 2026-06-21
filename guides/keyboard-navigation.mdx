@@ -1,0 +1,92 @@
+---
+title: "Keyboard and D-Pad Navigation in Compose Nested Lists"
+sidebarTitle: "Keyboard Navigation"
+description: "Navigate the Nested Accessible List with a hardware keyboard, D-pad, or Switch Access, and learn how to handle the Space key limitation."
+---
+
+The Nested Accessible List is fully navigable with a hardware keyboard or D-pad — essential for Android TV apps, foldables with physical keyboards, and Switch Access users. Every row is a focusable element, every branch can be expanded or collapsed without touch, and every leaf checkbox can be toggled. No custom `KeyEvent` handling is required for the common cases; one known limitation (the Space key) is documented below with a ready-made workaround.
+
+---
+
+## How it works
+
+The `clickable` modifier on branch rows and the `toggleable` modifier on leaf rows both automatically handle focusability and key events. When Compose encounters either modifier on a composable, it:
+
+1. Adds the composable to the focus traversal graph so Tab, Shift+Tab, and D-pad navigation land on it.
+2. Maps the **Enter** key to the click/toggle action, equivalent to a touch tap or a TalkBack double-tap.
+3. Draws a visible focus indicator (a ripple and/or a focus ring) when the element has keyboard focus.
+
+You do not need to set `Modifier.focusable()` separately, declare a `FocusRequester`, or write `onKeyEvent` handlers for Enter — `clickable` and `toggleable` cover all of that.
+
+---
+
+## Keyboard shortcuts
+
+| Key | Action |
+|-----|--------|
+| Tab | Move focus to the next focusable element |
+| Shift+Tab | Move focus to the previous focusable element |
+| D-pad Up / Down | Navigate between elements in the same direction |
+| D-pad Left / Right | Navigate horizontally (typically between segments or controls outside the list) |
+| Enter | Activate a branch row (expand or collapse) or toggle a leaf checkbox |
+| Space | Does **not** activate — see the Space key limitation below |
+
+---
+
+## The Space key limitation
+
+<Note>
+  In Jetpack Compose, `clickable` and `toggleable` use `performClick()` semantics, which map to the **Enter** key. Space key events are **not** forwarded to `clickable` or `toggleable` components. This is a known behavior in the current Compose implementation — Space is not treated as an activation key for clickable elements, unlike the behavior of standard HTML buttons or native Android `View`-based controls.
+
+  If your users expect Space to activate rows (for example, because your app targets power users on physical keyboards, or because you are building an Android TV experience where gamepad A-button behavior is expected), add a custom `onKeyEvent` modifier to each interactive row:
+
+  ```kotlin
+  .onKeyEvent { keyEvent ->
+      if (keyEvent.key == Key.Spacebar && keyEvent.type == KeyEventType.KeyUp) {
+          onClick()
+          true
+      } else false
+  }
+  ```
+
+  Apply this modifier to branch rows alongside `clickable`, and to leaf rows alongside `toggleable`, passing the same lambda that those modifiers use. Return `true` to signal that the event was consumed; return `false` for all other keys so Compose continues normal key event dispatch. Use `KeyEventType.KeyUp` — not `KeyDown` — to match the same firing moment as `performClick()` and avoid double-triggering on key repeat.
+</Note>
+
+---
+
+## Switch Access
+
+`CollectionItemInfo` is a Compose semantics property that records each row's position within its parent collection — its row index, column index, row span, and column span. Switch Access reads this property to determine the scanning order: the sequence in which it highlights elements as the user steps through the screen with one or two switches. Because `CollectionItemInfo` is set on every row in both the Column and LazyColumn variants, Switch Access correctly scans in document order: top to bottom, level by level, following the visual layout of the tree.
+
+No additional configuration is needed. The `expand()` and `collapse()` semantics actions registered on branch rows appear automatically in Switch Access's **Select Action** menu, so Switch Access users can expand and collapse branches without needing a second switch or a long-press gesture.
+
+Collapsed branches contribute no children to the scan sequence — children are not composed until the branch is expanded — so Switch Access scanning stays efficient even on large trees.
+
+---
+
+## Focus order
+
+Focus follows visual document order (top to bottom, left to right) because the Compose layout tree and the semantics tree are built in the same order. You do not need to set `Modifier.focusProperties { ... }` or call `FocusRequester.requestFocus()` to correct the traversal order.
+
+When a branch is expanded, the newly visible children are inserted into the layout tree immediately below their parent row. Compose picks up the change automatically on the next composition, so Tab and D-pad navigation flows naturally into the expanded subtree without any manual focus-order declarations.
+
+One edge case to be aware of: if you dynamically reorder top-level nodes (for example, by sorting or filtering), the focus ring may jump to an unexpected element because the previously focused item has moved position. In that case, call `FocusManager.clearFocus()` before applying the reorder so focus resets to the top of the list rather than snapping to a potentially confusing position.
+
+---
+
+## Testing keyboard navigation
+
+Work through the following steps on a physical device or emulator to verify that keyboard navigation is functioning correctly after integration:
+
+1. Connect a Bluetooth keyboard to your test device, or enable the **Show touches** and **Use physical keyboard** options in **Developer Options** on an emulator.
+2. Open the app and press Tab to move focus into the list. The first row should receive a visible focus ring.
+3. Continue pressing Tab to advance focus through each row — every branch row and every visible leaf row should receive focus in top-to-bottom order.
+4. Navigate focus to a collapsed branch row and press **Enter**. The branch should expand and its children should appear immediately below.
+5. Press Tab again — focus should advance into the first child of the newly expanded branch, then continue through all the branch's children in order.
+6. Navigate to a leaf row (a checkbox item) and press **Enter**. The checkbox state should toggle and TalkBack (if active) should announce "checked" or "not checked".
+7. Press **Shift+Tab** to navigate backwards through the list — focus should traverse in reverse order, back up through the expanded children and then to the parent branch.
+8. Press **Enter** on an expanded branch to collapse it. Focus should remain on the branch row; the children should disappear from the focus sequence.
+
+<Tip>
+  If you are building for **Android TV**, the D-pad is the primary navigation method — keyboard Tab behavior maps directly onto D-pad Up/Down. Test the nested list on a TV emulator or a real Android TV device early in development. A three-level expandable list with clear D-pad navigation is especially valuable on TV, where touch is unavailable and every interaction depends on the remote control. Pay particular attention to focus visibility: the default Compose focus ring may be low contrast on your TV background, and you may want to increase the `FocusHighlight` stroke width or use a custom `Indication` to make the focused row unmistakable at viewing distance.
+</Tip>

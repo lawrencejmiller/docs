@@ -1,0 +1,113 @@
+---
+title: "LazyNestedAccessibleListScreen: Virtualized Accessible List"
+sidebarTitle: "LazyNestedAccessibleListScreen"
+description: "LazyNestedAccessibleListScreen: LazyColumn-based three-level list with TalkBack support, stable item keys, and accurate collection size announcements."
+---
+
+`LazyNestedAccessibleListScreen` is the virtualized variant of the accessible nested list. It renders the top-level items inside a `LazyColumn`, so only the rows that are currently on screen are composed. Expanded sub-groups still use plain nested `Column`s — keeping the nested-`CollectionInfo` depth model intact — but the outer container scales gracefully to large data sets. Use this variant whenever your list could grow beyond ~50 visible items or when you load data from a server.
+
+## Signature
+
+```kotlin
+@Composable
+fun LazyNestedAccessibleListScreen(
+    modifier: Modifier = Modifier,
+    tree: List<TreeNode> = departmentTree,
+    totalCount: Int = tree.size,
+)
+```
+
+### `totalCount` parameter
+
+`totalCount` controls the `rowCount` value placed inside the `LazyColumn`'s `CollectionInfo`. TalkBack uses this to form the `"N items"` part of the `"in list, N items"` announcement, and the `"of N"` part of per-row `"1 of N"` position announcements.
+
+- **Default (`tree.size`)** — correct whenever the entire top level is already loaded in memory, as with the built-in sample data.
+- **Backend-reported total** — pass the count your server returns even if only a window of rows is currently loaded. `CollectionInfo` describes the whole collection, not just the composed slice, so TalkBack announces the true total.
+- **`-1` (unknown total)** — pass `-1` when the total is genuinely unknown (for example, an open-ended cursor or an infinite scroll). TalkBack will honestly announce `"in list"` with no count. Do not substitute the number of loaded rows — that would mis-state the total.
+
+A `LazyColumn` automatically contributes `CollectionInfo`, but with `rowCount = -1`, because a lazy container treats its content as possibly unbounded. `LazyNestedAccessibleListScreen` overrides that default by applying an explicit `CollectionInfo` with the real `totalCount` value.
+
+## Usage
+
+```kotlin
+// Use local sample data total (default)
+LazyNestedAccessibleListScreen()
+
+// Use a backend-reported total (e.g. from an API response)
+LazyNestedAccessibleListScreen(totalCount = serverResponse.totalDepartments)
+
+// Unknown total — omit count announcement
+LazyNestedAccessibleListScreen(totalCount = -1)
+```
+
+In a ViewModel-backed screen, collect your data as state and pass both the loaded items and the server-reported total:
+
+```kotlin
+val items by viewModel.items.collectAsStateWithLifecycle()
+val total by viewModel.totalCount.collectAsStateWithLifecycle()
+
+LazyNestedAccessibleListScreen(tree = items, totalCount = total)
+```
+
+Because `collectionInfo` is read inside a `semantics {}` lambda, it is reactive: when `totalCount` changes (for example, once a server response arrives), TalkBack's announcement updates automatically with no extra work.
+
+## Key differences from NestedAccessibleListScreen
+
+| Concern | `NestedAccessibleListScreen` | `LazyNestedAccessibleListScreen` |
+|---|---|---|
+| Outer container | `Column` + `verticalScroll` | `LazyColumn` (self-scrolling) |
+| Row composition | All rows composed up front | Only on-screen rows composed |
+| Suitable data size | &lt;~50 visible items | 50+ visible items |
+| `CollectionInfo` on top level | Set manually | Set manually (overrides lazy default of `-1`) |
+| State hoisting | Good practice | **Mandatory** — rows are destroyed on scroll |
+| Stable item key | Optional | **Required** — preserves TalkBack focus across recycling |
+
+The core accessibility model — nested `CollectionInfo` per expanded group, `expand`/`collapse` semantics actions on branch rows, `toggleable(Role.Checkbox)` on leaf rows, `mergeDescendants = true` on every row — is identical to [`NestedAccessibleListScreen`](/components/nested-accessible-list).
+
+## Stable key requirement
+
+`LazyNestedAccessibleListScreen` passes a `key` lambda to `itemsIndexed`:
+
+```kotlin
+itemsIndexed(tree, key = { _, node -> node.id }) { index, node ->
+    TreeNodeRow(
+        node = node,
+        level = 1,
+        indexInParent = index,
+        expanded = expanded,
+        selected = selected,
+    )
+}
+```
+
+The `key` matters for two reasons:
+
+1. **TalkBack focus** — `LazyColumn` recycles composable slots as you scroll. Without a stable key, TalkBack loses its focus position when a row scrolls out of view and back in. With a stable key, the framework matches the returning composable slot to the same logical row, and TalkBack focus is preserved.
+2. **State identity** — the `expanded` and `selected` maps are keyed by node ID. If a slot were reused for a different node (which can happen without a stable key), the wrong state entry would be read.
+
+Node IDs must be unique across the whole tree. Use path-based slug strings such as `"technology/engineering/backend"` so that labels which repeat in different branches (for example, `"Compliance"` under both HR and Finance) remain distinct.
+
+## Sample data
+
+The built-in demo uses a five-department organizational chart parsed from an indented outline string:
+
+```
+- Human Resources  (3 teams × 3 functions = 9 leaves)
+- Technology       (3 teams × 3 functions = 9 leaves)
+- Marketing        (3 teams × 3 functions = 9 leaves)
+- Sales            (3 teams × 3 functions = 9 leaves)
+- Finance          (3 teams × 3 functions = 9 leaves)
+```
+
+That gives **5 departments × 3 teams × 3 functions = 45 leaf nodes** in total. The tree is declared as a single indented `String` and parsed by the [`parseOutline()`](/components/tree-node#parseoutline-utility) utility, so the structure can be edited in one place.
+
+## When to use this variant
+
+- Use `LazyNestedAccessibleListScreen` when your list could have more than ~50 visible items.
+- Use it when data is loaded from a server and the total count may not be known up front.
+- Use the `totalCount` parameter to keep TalkBack's `"in list, N items"` and `"1 of N"` announcements accurate as data loads or pages in.
+- Use [`NestedAccessibleListScreen`](/components/nested-accessible-list) instead when you need all rows composed immediately (for screenshots or UI tests) or when your data set is small and static.
+
+<Warning>
+Never wrap `LazyNestedAccessibleListScreen` — or any `LazyColumn`-based composable — inside a `verticalScroll` modifier or another `LazyColumn`. Nesting two scrollable containers of the same orientation causes an infinite height measurement crash at runtime.
+</Warning>

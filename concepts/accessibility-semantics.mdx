@@ -1,0 +1,218 @@
+---
+title: "Accessibility Semantics for Jetpack Compose Nested Lists"
+sidebarTitle: "A11y Semantics"
+description: "Understand how CollectionInfo, CollectionItemInfo, heading, expand, collapse, Role.Button, and mergeDescendants work together in Jetpack Compose lists."
+---
+
+TalkBack does not read your visual layout — it reads the **Compose semantics tree**, a parallel tree of accessibility nodes that Compose builds from your `semantics {}` blocks and from the interactive modifiers you apply (`clickable`, `toggleable`, etc.). Every announcement a TalkBack user hears, every action they can perform from the actions menu, and every position reported to a Braille display or Switch Access scanner originates there. This page documents every semantic annotation used in the Nested Accessible List, what it does inside the semantics tree, and what a TalkBack user actually hears as a result.
+
+---
+
+## `heading()`
+
+```kotlin
+Text(
+    text = "Product Categories",
+    style = MaterialTheme.typography.titleLarge,
+    modifier = Modifier
+        .padding(bottom = 8.dp)
+        .semantics { heading() }
+)
+```
+
+`heading()` marks a node in the semantics tree as a navigable heading, equivalent to `<h1>`–`<h6>` in HTML. Without it, the title is just another text node that a TalkBack user has to swipe through sequentially.
+
+**What TalkBack announces:** `"Product Categories, heading"`
+
+**Why you need it:** TalkBack exposes a *reading mode* where the user can swipe down-then-right and select "Headings" to jump between headings without touching every element in between. Apply `heading()` to the label that describes the purpose of the list — not to the list itself.
+
+---
+
+## `CollectionInfo`
+
+```kotlin
+Column(
+    modifier = Modifier.semantics {
+        collectionInfo = CollectionInfo(
+            rowCount = tree.size,
+            columnCount = 1
+        )
+    }
+) { /* rows */ }
+```
+
+`CollectionInfo` describes the size of a list container. When a TalkBack user's focus crosses into a node that carries `CollectionInfo`, TalkBack announces the list and its size **once**.
+
+**What TalkBack announces:** `"in list, 2 items"` (on entry, not on every row)
+
+### Why you must set it manually on `Column`
+
+Compose adds `CollectionInfo` automatically to `LazyColumn` and `LazyRow`, but **not** to a plain `Column` or `Row`. Because nesting two scrollable `LazyColumn`s of the same orientation crashes with an "infinite height" error, small trees are built from plain `Column`s — which means you must set `CollectionInfo` yourself on every container that represents a list.
+
+### The `LazyColumn` override
+
+A `LazyColumn` does contribute `CollectionInfo` automatically, but with `rowCount = -1` (unknown), because a lazy list treats its content as possibly unbounded. That means TalkBack can announce `"in list"` but cannot form `"1 of N"`. Override it by setting `CollectionInfo` explicitly with the real count:
+
+```kotlin
+LazyColumn(
+    modifier = Modifier.semantics {
+        collectionInfo = CollectionInfo(rowCount = totalCount, columnCount = 1)
+    }
+) { /* items */ }
+```
+
+Because the `semantics {}` lambda is read reactively, if `totalCount` is held in state and later updated (for example, when a server response arrives), the announcement upgrades from `"in list"` to `"1 of N"` automatically.
+
+---
+
+## `CollectionItemInfo`
+
+```kotlin
+.semantics(mergeDescendants = true) {
+    collectionItemInfo = CollectionItemInfo(
+        rowIndex = indexInParent,
+        rowSpan = 1,
+        columnIndex = 0,
+        columnSpan = 1
+    )
+}
+```
+
+`CollectionItemInfo` records a row's position within its parent collection. Set it on every row — both branch rows and leaf rows — at every level of the tree.
+
+**What TalkBack announces:** `"3 of 5"` (position within the current list, when verbosity permits)
+
+**Why you still set it even when it isn't always spoken:** TalkBack's "List and grid info" verbosity setting and the device's TalkBack version determine whether the per-row index is spoken aloud. However, `CollectionItemInfo` also produces a correct accessibility node tree that Switch Access, Braille displays, and automated accessibility scanners (such as the Google Accessibility Scanner and UI Automator) rely on independently of TalkBack's verbosity. Omitting it produces a structurally incorrect tree even when TalkBack stays silent about it.
+
+`rowIndex` is zero-based. In a windowed / paginated list, use the item's **absolute** position in the full dataset (page offset + index within the page), not its index within the loaded window — otherwise `"X of N"` will state the wrong position.
+
+---
+
+## `expand()` / `collapse()`
+
+```kotlin
+.semantics(mergeDescendants = true) {
+    collectionItemInfo = CollectionItemInfo(/* … */)
+    role = Role.Button
+
+    if (isOpen) {
+        collapse { expanded[node.id] = false; true }
+    } else {
+        expand { expanded[node.id] = true; true }
+    }
+}
+```
+
+`expand()` and `collapse()` are dedicated semantics **actions** that map directly to `AccessibilityNodeInfo.ACTION_EXPAND` / `ACTION_COLLAPSE`. Registering one of them does two things simultaneously:
+
+1. **State:** A node that has a `collapse` action registered is, by definition, currently expanded. A node with an `expand` action is collapsed. TalkBack derives and speaks the state word (`"expanded"` or `"collapsed"`) from whichever action is present — you do **not** also set `stateDescription`. If you set both, TalkBack announces the state twice.
+
+2. **Action:** The action appears by name (`"Expand"` or `"Collapse"`) in TalkBack's local context menu (three-finger tap, or swipe up-then-right), and is exposed to Switch Access, Braille displays, and UI Automator.
+
+**What TalkBack announces:**
+- Closed branch: `"Electronics, collapsed, button. Double tap to activate."`
+- Open branch: `"Electronics, expanded, button. Double tap to activate."`
+
+**Key insight — register only the current-state action:** The implementation registers only the action that matches the current state. If the node is open, only `collapse {}` is registered; if it is closed, only `expand {}` is registered. This ensures TalkBack's actions menu never offers a no-op (it will never show `"Collapse"` on a row that is already closed).
+
+**Trade-off with `clickable`:** The branch row is also wrapped in `clickable()` so that a touch tap — and a TalkBack double-tap, which maps to `ACTION_CLICK` — toggles the branch. The `clickable` modifier is given **no `onClickLabel`**. If you label the click and also set `expand()`/`collapse()`, TalkBack announces the action verb twice. The cost of omitting the label is that the double-tap hint stays generic (`"Double tap to activate"`) — the precise `"Expand"` / `"Collapse"` verb lives in the actions menu, not on the double-tap hint.
+
+---
+
+## `Role.Button` and `Role.Checkbox`
+
+### Branch rows — `Role.Button`
+
+```kotlin
+.clickable(
+    role = Role.Button,
+    onClick = { expanded[node.id] = !isOpen }
+)
+```
+
+Passing `role = Role.Button` to `clickable()` writes `Role.Button` into the semantics node. The same value is also written explicitly inside the `semantics {}` block to ensure the merged node carries it:
+
+```kotlin
+.semantics(mergeDescendants = true) {
+    role = Role.Button
+    // expand() or collapse() …
+}
+```
+
+**What TalkBack announces:** `"…, button. Double tap to activate."`
+
+### Leaf rows — `Role.Checkbox`
+
+```kotlin
+.toggleable(
+    value = isChecked,
+    role = Role.Checkbox,
+    onValueChange = { selected[node.id] = it }
+)
+```
+
+`toggleable()` with `role = Role.Checkbox` simultaneously provides the click target, the on/off boolean state, the `"checkbox"` role announcement, and the automatic state word (`"checked"` or `"not checked"`). You do not set any of these separately.
+
+**What TalkBack announces:**
+- Unchecked: `"Laptops, not checked, checkbox. Double tap to toggle."`
+- Checked: `"Laptops, checked, checkbox. Double tap to toggle."`
+
+The checkbox icon inside the row has `contentDescription = null` because `toggleable` already announces the state; a non-null description would cause TalkBack to read the state twice.
+
+---
+
+## `mergeDescendants = true`
+
+```kotlin
+.semantics(mergeDescendants = true) {
+    collectionItemInfo = CollectionItemInfo(/* … */)
+    // …
+}
+```
+
+Without `mergeDescendants = true`, the icon and the `Text` composable inside a row are each a separate semantics node. A TalkBack user would stop on the icon, then stop again on the label — two focus stops for what is visually one row.
+
+Setting `mergeDescendants = true` on the `Row`'s modifier collapses the entire row — icon, spacer, label, and any other descendants — into **one focusable element**. TalkBack lands on the row as a whole, reads the merged label, and reports the role and state in a single announcement.
+
+**What changes:** The icon's `contentDescription` is set to `null` on both branch rows (the directional arrow) and leaf rows (the checkbox glyph) because their visual state is already conveyed by `expand()`/`collapse()` and `toggleable()` respectively. Merging descendants with a non-null icon description would cause TalkBack to read the state description twice.
+
+---
+
+## Nesting `CollectionInfo`
+
+When a branch row is expanded, the implementation renders its children inside a **new inner `Column`** that carries its own `CollectionInfo`:
+
+```kotlin
+if (isOpen) {
+    Column(
+        modifier = Modifier.semantics {
+            collectionInfo = CollectionInfo(
+                rowCount = node.children.size,
+                columnCount = 1
+            )
+        }
+    ) {
+        node.children.forEachIndexed { childIndex, child ->
+            TreeNodeRow(
+                node = child,
+                level = level + 1,
+                indexInParent = childIndex,
+                expanded = expanded,
+                selected = selected,
+            )
+        }
+    }
+}
+```
+
+Each nested `Column` is its own independent collection in the semantics tree. When a TalkBack user's focus moves from a branch row down into its children, they cross a collection boundary — and TalkBack fires a fresh `"in list, N items"` announcement for the subgroup.
+
+**This re-announcement IS the depth cue.** Android's TalkBack has no `tree` role and speaks no explicit `"level 2"` or `"level 3"` label. The signal that a user has descended one level is hearing a new `"in list"` announcement with a different item count. Each level of nesting produces this cue exactly once on entry, which is the Google-recommended approach for modeling hierarchy in Compose.
+
+Importantly, only the inner `Column` is present in the tree when the branch is expanded — collapsed branches render nothing at all, so their children cost nothing until opened.
+
+---
+
+<Tip>
+  See the Reference › Accessibility APIs page for a complete table of every semantics property and action used across both list variants, including their `AccessibilityNodeInfo` equivalents and the minimum API levels where each behavior is reliable.
+</Tip>

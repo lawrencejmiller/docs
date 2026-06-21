@@ -1,0 +1,39 @@
+---
+title: "Nested Accessible List: Compose Accessibility Demo"
+sidebarTitle: "Home"
+description: "Build fully accessible, three-level nested lists in Jetpack Compose with correct TalkBack semantics. Zero third-party dependencies."
+---
+
+Welcome to the **Nested Accessible List** reference implementation — a single-screen Jetpack Compose app that shows you exactly how to build a three-level expandable list that TalkBack users can navigate fully. Every accessibility decision is documented inline in the source, so you can lift the patterns directly into your own project with confidence.
+
+<CardGroup cols={2}>
+  <Card title="Introduction" icon="book-open" href="/introduction">
+    Understand what the app demonstrates, how the two rendering variants differ, and which Compose APIs make it tick.
+  </Card>
+  <Card title="Quick Start" icon="rocket" href="/quickstart">
+    Clone, open in Android Studio, and run on a TalkBack-enabled device in minutes.
+  </Card>
+  <Card title="Components" icon="list" href="/components/nested-accessible-list">
+    Detailed reference for every composable: `NestedAccessibleListScreen`, `LazyNestedAccessibleListScreen`, and `TreeNodeRow`.
+  </Card>
+  <Card title="Accessibility" icon="universal-access" href="/concepts/accessibility-semantics">
+    Deep dive into the semantics APIs — `CollectionInfo`, `expand()`/`collapse()`, `Role.Checkbox`, and more.
+  </Card>
+</CardGroup>
+
+## Get started in three steps
+
+<Steps>
+  <Step title="Clone the repository">
+    ```bash
+    git clone https://github.com/LMiller-Applause/android-jetpack-nestedlist.git
+    ```
+    The project has no third-party dependencies beyond the standard Jetpack Compose BOM, so the initial Gradle sync is fast.
+  </Step>
+  <Step title="Open in Android Studio">
+    Choose **File ▸ Open** and select the cloned folder. Let the Gradle sync complete — Android Studio will fetch the Compose BOM (`2024.12.01`) and generate the Gradle wrapper artifacts automatically. No extra SDK configuration is needed for most setups.
+  </Step>
+  <Step title="Run on a device with TalkBack enabled">
+    Connect a physical device or start an emulator, then press **Run ▸ Run 'app'**. On the device, enable TalkBack via **Settings ▸ Accessibility ▸ TalkBack**. Swipe through the list to hear correct role, state, and position announcements at every level.
+  </Step>
+</Steps>

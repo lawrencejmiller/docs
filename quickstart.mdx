@@ -1,0 +1,130 @@
+---
+title: "Get Started with Nested Accessible List in 5 Minutes"
+sidebarTitle: "Quickstart"
+description: "Clone the Nested Accessible List reference app, open it in Android Studio, and run it on a device or emulator with TalkBack enabled in under 5 minutes."
+---
+
+By the end of this guide you will have the Nested Accessible List reference app running on a real device or emulator, with TalkBack announcing the correct three-level hierarchy for both the **Column** (Product Categories) and **LazyColumn** (Departments) demos. You will be able to navigate each level by swiping, hear the proper role and state announcements at every node, and switch between the two container implementations without leaving the screen.
+
+<Steps>
+
+  <Step title="Prerequisites">
+
+    Make sure you have the following before you begin:
+
+    - **Android Studio Hedgehog** (2023.1.1) or newer
+    - An **Android device or emulator** running **API 24+** (Android 7.0 Nougat or later)
+    - **TalkBack** — comes pre-installed on physical Android devices; on an emulator, enable it via **Settings → Accessibility → TalkBack**
+
+    The app's Gradle dependencies are pinned to the following versions. You do not need to add anything manually — the build file already declares them:
+
+    ```kotlin
+    dependencies {
+        implementation("androidx.core:core-ktx:1.13.1")
+        implementation("androidx.activity:activity-compose:1.9.3")
+
+        // The Compose BOM keeps all Compose artifact versions aligned.
+        val composeBom = platform("androidx.compose:compose-bom:2024.12.01")
+        implementation(composeBom)
+
+        implementation("androidx.compose.ui:ui")
+        implementation("androidx.compose.ui:ui-tooling-preview")
+        implementation("androidx.compose.material3:material3")
+        // Provides Icons.Filled.CheckBox / CheckBoxOutlineBlank used by the demo.
+        implementation("androidx.compose.material:material-icons-extended")
+    }
+    ```
+
+  </Step>
+
+  <Step title="Clone and open the project">
+
+    Clone the repository from the command line:
+
+    ```bash
+    git clone https://github.com/LMiller-Applause/android-jetpack-nestedlist.git
+    ```
+
+    Then open the project in Android Studio:
+
+    1. Select **File → Open**.
+    2. Navigate to the cloned `android-jetpack-nestedlist` folder and click **OK**.
+    3. Wait for the initial Gradle sync to complete. Android Studio generates the missing `gradle/wrapper/gradle-wrapper.jar` and downloads any required SDK components automatically.
+
+    No additional SDK configuration is required. The project targets `compileSdk 35` with `minSdk 24` and uses JDK 17 — all of which Android Studio Hedgehog or newer resolves without manual intervention.
+
+  </Step>
+
+  <Step title="Run the app">
+
+    **From Android Studio:** Connect your device or start an emulator, then click **Run → Run 'app'** (or press `Shift+F10`).
+
+    **From the command line:**
+
+    ```bash
+    # Build the debug APK
+    ./gradlew assembleDebug
+
+    # Or build and install directly to the connected device
+    ./gradlew installDebug
+    ```
+
+    Once the app launches, you will see a screen titled **"Accessible Lists"**. Directly beneath the title bar is a **"List type"** label with a segmented button containing two options:
+
+    - **Column** — renders the *Product Categories* tree using plain nested `Column`s. All nodes are composed eagerly.
+    - **LazyColumn** — renders the *Departments* tree using a `LazyColumn` outer list with nested collections, suited to large or on-demand data sets.
+
+    Both demos expose an identical three-level hierarchy to TalkBack. The segmented button simply swaps the underlying Compose container in place — there is no screen navigation.
+
+  </Step>
+
+  <Step title="Explore with TalkBack">
+
+    **Enable TalkBack** using one of these methods:
+
+    - Go to **Settings → Accessibility → TalkBack** and toggle it on.
+    - Hold **both volume buttons** for 3 seconds (if the TalkBack shortcut is enabled on your device).
+
+    Once TalkBack is active, use these gestures to navigate the list:
+
+    | Gesture | Action |
+    |---|---|
+    | **Swipe right** | Move focus to the next element |
+    | **Swipe left** | Move focus to the previous element |
+    | **Double-tap** | Activate the focused element (expand/collapse a branch or toggle a checkbox) |
+
+    **Expected TalkBack announcements** as you navigate the Column demo:
+
+    - **Heading:** `"Product Categories, heading"` — reachable via heading navigation (swipe up then right).
+    - **Entering the top-level list:** `"in list, 2 items"` — TalkBack announces the list size once when focus enters the container. Entering an expanded subgroup re-announces the new size, which is the primary depth signal.
+    - **A collapsed branch row:** `"Electronics, collapsed, button. Double tap to activate."` — double-tap to expand it.
+    - **A leaf checkbox row:** `"Laptops, not checked, checkbox. Double tap to toggle."` — double-tap to check or uncheck it.
+
+    After expanding **Electronics**, swipe right to descend into its subcategories and listen for the nested list size announcement, confirming TalkBack has recognised the deeper level.
+
+  </Step>
+
+  <Step title="Switch between demos">
+
+    Tap **LazyColumn** in the segmented button at the top of the screen to switch to the *Departments* tree.
+
+    - The content area updates in place — there is no navigation transition.
+    - TalkBack announces the segmented button state change: the newly selected option reads as selected and the previous option reads as not selected.
+    - Navigate the Departments tree using the same swipe and double-tap gestures. Both demos render identically to TalkBack; only the underlying Compose container differs.
+
+    Tap **Column** to switch back to the *Product Categories* tree at any time.
+
+  </Step>
+
+</Steps>
+
+<Tip>
+  TalkBack works on both physical devices and emulators, but testing on a **real device** gives you the most accurate experience. Swipe gestures on an emulator require careful mouse dragging and can be imprecise, making it easy to accidentally mis-swipe or miss a double-tap. If you only have an emulator available, use the **TalkBack tutorial** (Settings → Accessibility → TalkBack → Settings → Tutorial) to calibrate your gestures before exploring the demo.
+</Tip>
+
+<Note>
+  This guide covers running the app end-to-end. For a detailed API reference of each composable and its accessibility semantics, see:
+
+  - [Nested Accessible List (Column variant)](/components/nested-accessible-list)
+  - [Lazy Nested Accessible List (LazyColumn variant)](/components/lazy-nested-accessible-list)
+</Note>

@@ -1,0 +1,135 @@
+---
+title: "TreeNode: Recursive Data Model for Accessible List Trees"
+sidebarTitle: "TreeNode"
+description: "TreeNode is the recursive data class that models three-level expandable list data, including leaf detection, stable IDs, and the parseOutline utility."
+---
+
+`TreeNode` is the single data structure that both [`NestedAccessibleListScreen`](/components/nested-accessible-list) and [`LazyNestedAccessibleListScreen`](/components/lazy-nested-accessible-list) consume. It models a node in a tree of arbitrary depth — though the reference implementation uses exactly three levels. A node is a **branch** if it has children (rendered as an expandable button row) or a **leaf** if it has none (rendered as a checkbox row).
+
+## Definition
+
+```kotlin
+data class TreeNode(
+    val id: String,
+    val label: String,
+    val children: List<TreeNode> = emptyList()
+) {
+    val isLeaf: Boolean get() = children.isEmpty()
+}
+```
+
+## Fields
+
+<ParamField path="id" type="string" required>
+  Unique stable identifier for this node. Use path-based slug strings — for example, `"electronics/computers/laptops"` — for nodes in nested trees to ensure global uniqueness across the whole tree.
+
+  The `expanded` and `selected` state maps in both screen composables are keyed by this value. If two nodes share the same `id`, toggling one will toggle the other. In `LazyNestedAccessibleListScreen`, the `id` is also passed as the `LazyColumn` item key, so it must be stable and unique for TalkBack focus to survive scroll recycling.
+</ParamField>
+
+<ParamField path="label" type="string" required>
+  Human-readable display label shown in the list row. TalkBack reads this value as the accessible name of the row. Keep it concise and descriptive — avoid labels that rely on visual context (for example, avoid `"See above"` or `"Item 1"`).
+</ParamField>
+
+<ParamField path="children" type="List<TreeNode>" default="emptyList()">
+  The child nodes of this node. A node whose `children` list is empty is considered a leaf (`isLeaf == true`) and is rendered as a `toggleable` checkbox row. A node with one or more children is rendered as a `clickable` button row with expand/collapse semantics.
+
+  You can nest `TreeNode`s to any depth. The reference implementation uses exactly three levels, but the recursive `TreeNodeRow` composable in both screen files handles deeper trees without modification.
+</ParamField>
+
+## Building a tree
+
+Construct a tree inline by nesting `TreeNode` instances:
+
+```kotlin
+val tree = listOf(
+    TreeNode(
+        id = "electronics",
+        label = "Electronics",
+        children = listOf(
+            TreeNode(
+                id = "electronics/laptops",
+                label = "Laptops"
+            ),
+            TreeNode(
+                id = "electronics/desktops",
+                label = "Desktops"
+            )
+        )
+    )
+)
+```
+
+Pass the resulting `List<TreeNode>` to either screen composable via its `tree` parameter:
+
+```kotlin
+NestedAccessibleListScreen(tree = tree)
+// or
+LazyNestedAccessibleListScreen(tree = tree)
+```
+
+## parseOutline() utility
+
+For larger trees, use `parseOutline()` to build a `List<TreeNode>` from a plain indented outline string. Each line starts with `"- "` and depth is indicated by two spaces of indentation per level:
+
+```kotlin
+val tree = parseOutline("""
+    - Electronics
+      - Laptops
+      - Desktops
+    - Clothing
+      - Shirts
+      - Dresses
+""")
+```
+
+`parseOutline()` generates node IDs automatically as slugified path strings. The slug for each node is built by joining the lowercased, punctuation-stripped labels from the root down to that node with `/`. For example, `"Electronics"` at the top level becomes `"electronics"`, and `"Laptops"` nested under it becomes `"electronics/laptops"`.
+
+This path-based scheme means that even when the same label appears in multiple branches — for example, `"Compliance"` under both `"Human Resources"` and `"Finance"` — the generated IDs are distinct (`"human-resources/compliance"` vs. `"finance/compliance"`), and no state collision occurs.
+
+```kotlin
+fun parseOutline(outline: String): List<TreeNode> {
+    class Builder(val id: String, val label: String) {
+        val children = mutableListOf<Builder>()
+    }
+
+    val roots = mutableListOf<Builder>()
+    val stack = ArrayDeque<Pair<Int, Builder>>()
+
+    outline.lineSequence()
+        .filter { it.isNotBlank() }
+        .forEach { line ->
+            val dash = line.indexOf('-')
+            val depth = dash / 2
+            val label = line.substring(dash + 1).trim()
+
+            while (stack.isNotEmpty() && stack.last().first >= depth) stack.removeLast()
+            val parent = stack.lastOrNull()?.second
+
+            val slugLabel = slug(label)
+            val id = if (parent == null) slugLabel else "${parent.id}/$slugLabel"
+
+            val builder = Builder(id, label)
+            if (parent == null) roots += builder else parent.children += builder
+            stack.addLast(depth to builder)
+        }
+
+    fun toNode(b: Builder): TreeNode =
+        TreeNode(id = b.id, label = b.label, children = b.children.map(::toNode))
+    return roots.map(::toNode)
+}
+
+val slugRegex = Regex("[^a-z0-9]+")
+fun slug(label: String): String =
+    label.lowercase().replace(slugRegex, "-").trim('-')
+```
+
+## Leaf vs branch behaviour
+
+The `isLeaf` computed property drives the rendering decision in both screen composables:
+
+- **`isLeaf == true`** (no children) → the node is rendered as a `toggleable(role = Role.Checkbox)` row. TalkBack announces the row as `"checkbox"` and automatically appends `"checked"` or `"not checked"` based on the current toggle value. The row's selected state is stored in the `selected` map, keyed by `node.id`.
+- **`isLeaf == false`** (has children) → the node is rendered as a `clickable(role = Role.Button)` row with either `expand { ... }` or `collapse { ... }` registered in its `semantics` block. TalkBack derives and announces `"expanded"` or `"collapsed"` from whichever action is present. The row's open state is stored in the `expanded` map, keyed by `node.id`.
+
+<Note>
+Do not mix leaf and branch nodes at the same level of the tree in production. All siblings at a given level should be the same type — either all branches or all leaves. Mixed siblings cause inconsistent TalkBack announcement patterns: TalkBack announces `"button"` for some rows and `"checkbox"` for others within the same `CollectionInfo` container, which is confusing for screen reader users who expect a uniform interaction model within a single list.
+</Note>
